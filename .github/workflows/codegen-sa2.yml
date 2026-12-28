@@ -95,12 +95,13 @@ jobs:
           test -f sa2-nx/sdk/CMakePresets.json || { echo "No está el SDK en sa2-nx/sdk"; exit 1; }
 
       - name: Install build tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake clang pkg-config libx11-xcb-dev libwayland-dev libvulkan-dev libxkbcommon-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake gcc-14 g++-14 pkg-config libx11-xcb-dev libwayland-dev libvulkan-dev libxkbcommon-dev
 
       - name: Build the code generator (rexglue, linux-amd64 preset)
         working-directory: sa2-nx/sdk
         run: |
-          cmake --preset linux-amd64
+          # clang 18 with the Ubuntu 24.04 libstdc++ (13) has no std::expected: build with GCC 14 instead.
+          cmake --preset linux-amd64 -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
           cmake --build out/build/linux-amd64 --config Release --target rexglue -j "$(nproc)"
           rexglue="$(find out/build/linux-amd64 -name rexglue -type f | head -1)"
           test -n "$rexglue" || { echo "No se generó el binario rexglue"; exit 1; }
