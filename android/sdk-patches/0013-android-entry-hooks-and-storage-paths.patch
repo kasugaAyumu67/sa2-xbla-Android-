@@ -1,0 +1,52 @@
+diff --git a/src/ui/windowed_app_main_sdl.cpp b/src/ui/windowed_app_main_sdl.cpp
+index aa44b00..49423d4 100644
+--- a/src/ui/windowed_app_main_sdl.cpp
++++ b/src/ui/windowed_app_main_sdl.cpp
+@@ -126,8 +126,47 @@ int WINAPI wWinMain(HINSTANCE hinstance, HINSTANCE hinstance_prev, LPWSTR comman
+ 
+ #else
+ 
++#if REX_PLATFORM_ANDROID
++#include <SDL3/SDL_main.h>
++#include <SDL3/SDL_system.h>
++
++#include <rex/filesystem.h>
++#include <rex/memory/utils.h>
++#include <rex/thread.h>
++
++int main(int argc, char* argv[]) {
++  // Resolve the API-26+ entry points the runtime loads dynamically (ASharedMemory_create for the
++  // guest address space, pthread_getname_np).
++  rex::memory::AndroidInitialize();
++  rex::thread::AndroidInitialize();
++  rex::filesystem::AndroidInitialize();
++
++  // Game data defaults to <app external storage>/game, and the log goes next to it, so `adb push`
++  // and `adb pull` can reach both. The executable folder is the read-only native library directory.
++  std::vector<std::string> args(argv, argv + argc);
++  auto has_arg = [&args](const char* name) {
++    return std::any_of(args.begin(), args.end(),
++                       [name](const std::string& a) { return a.rfind(name, 0) == 0; });
++  };
++  if (const char* external = SDL_GetAndroidExternalStoragePath()) {
++    if (!has_arg("--game_data_root")) {
++      args.push_back(std::string("--game_data_root=") + external + "/game");
++    }
++    if (!has_arg("--log_file")) {
++      args.push_back(std::string("--log_file=") + external + "/sa2.log");
++    }
++  }
++  std::vector<char*> argv_ptrs;
++  argv_ptrs.reserve(args.size());
++  for (auto& s : args) {
++    argv_ptrs.push_back(s.data());
++  }
++  return RunWindowedApp(static_cast<int>(argv_ptrs.size()), argv_ptrs.data());
++}
++#else
+ int main(int argc, char* argv[]) {
+   return RunWindowedApp(argc, argv);
+ }
++#endif
+ 
+ #endif
