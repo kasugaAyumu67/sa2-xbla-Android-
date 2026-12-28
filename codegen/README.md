@@ -13,3 +13,8 @@ Manifiesto y configuración del codegen de Sonic Adventure 2 (XBLA 58411202, def
 Ejecutar (desde esta carpeta, con los archivos del juego en `assets/`):
 
     <rexglue> codegen renut_manifest.toml
+
+## Segundo módulo (Data_DLL)
+
+El manifiesto genera también `generated/data_dll/` (el módulo de etapas). En Android se enlaza dentro de `libmain.so`
+(`android/game/CMakeLists.txt`); la CMake falla si esa carpeta no existe. Ver `android/README.md`.

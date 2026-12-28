@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sa2_background">#FF101014</color>
+    <style name="Theme.SA2" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sa2_background</item>
+        <item name="android:statusBarColor">@color/sa2_background</item>
+        <item name="android:navigationBarColor">@color/sa2_background</item>
+    </style>
+</resources>

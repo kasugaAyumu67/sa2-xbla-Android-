@@ -1,11 +1,12 @@
-# Step 2 of the SA2 Android port: libmain.so for Android, on the ReXGlue SDK of sa2-nx (with android/sdk-patches).
-# One job: it checks the secrets, translates the game (codegen, as in codegen-sa2.yml), builds the SDK and SDL3 for
-# Android and installs them into one prefix, and builds libmain.so from android/game. The APK comes in a later step.
+# SA2 Android port: the libmain.so (step 2) and the APK (step 6). The job translates the game (codegen, as in
+# codegen-sa2.yml), builds the ReXGlue SDK and SDL3 (shared) for Android, builds libmain.so (both generated modules:
+# the game and the stage DLL, which is linked into libmain.so), and then builds the APK with Gradle from android/.
+# The APK is an artifact: Sonic-Adventure-2-arm64.apk (signed with the debug key unless SA2_KEYSTORE is set).
 #
 # Secrets (Settings > Secrets and variables > Actions):
 #   SA2_XEX_URL       direct download URL of default.xex
 #   SA2_DATA_DLL_URL  direct download URL of gd/DLL/xbox 360/Data_DLL.xex from the same package
-name: SA2 Android libmain (sa2-nx SDK + Android patches)
+name: SA2 Android APK (sa2-nx SDK + Android patches)
 
 on:
   workflow_dispatch:
@@ -29,7 +30,7 @@ env:
 
 jobs:
   libmain:
-    name: Translate SA2, build the Android SDK, build libmain.so
+    name: Translate SA2, build the Android SDK, build libmain.so and the APK
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     steps:
@@ -169,6 +170,48 @@ jobs:
           ls -la android/game/build/libmain.so
           echo "Símbolos sin definir: $(${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --undefined-only android/game/build/libmain.so | wc -l)"
 
+      - name: Stage the native libraries for the APK
+        run: |
+          set -o pipefail
+          jni=android/app/src/main/jniLibs/arm64-v8a
+          rm -rf android/app/src/main/jniLibs && mkdir -p "$jni"
+          cp android/game/build/libmain.so "$jni/"
+          # The SDK's shared libraries (librexruntime, librexgpu-xenos, libSDL3) and the C++ runtime of the NDK.
+          find sdk-android -name 'lib*.so' -exec cp {} "$jni/" \;
+          cp "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$jni/"
+          ls -la "$jni"
+          for lib in libmain.so libSDL3.so librexruntime.so libc++_shared.so; do
+            test -f "$jni/$lib" || { echo "Falta $lib en el APK"; exit 1; }
+          done
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build the APK (Gradle, android/)
+        env:
+          SA2_VERSION_CODE: ${{ github.run_number }}
+          SA2_VERSION_NAME: "1.0.0-ci${{ github.run_number }}"
+        run: |
+          set -o pipefail
+          gradle -p android :app:assembleRelease -Psdl.java.dir="$PWD/sdk-android/sdl-java" 2>&1 | tee apk-build.log
+          apk="$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)"
+          test -n "$apk" || { echo "No se generó el APK"; exit 1; }
+          cp "$apk" Sonic-Adventure-2-arm64.apk
+          ls -la Sonic-Adventure-2-arm64.apk
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonic-adventure-2-apk
+          path: Sonic-Adventure-2-arm64.apk
+          if-no-files-found: error
+
       - name: Upload the build logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -178,4 +221,5 @@ jobs:
             codegen.log
             sdk-*.log
             game-*.log
+            apk-build.log
           if-no-files-found: ignore

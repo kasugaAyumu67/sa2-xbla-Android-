@@ -1,5 +1,12 @@
 # SA2 for Android: libmain.so (SDLActivity loads it and calls SDL_main), built on the ReXGlue SDK that the
 # android-sa2 workflow installs (sa2-nx SDK + android/sdk-patches). Not used by the desktop build (sa2-nx's own app/).
+#
+# Two generated modules go into libmain.so:
+#   generated/            the executable: default.xex (sa2_recomp)
+#   generated/data_dll/   the stage DLL gd/DLL/xbox 360/Data_DLL.xex (sa2_data_dll), linked in as on the Switch
+#                         (sa2-nx app/CMakeLists.txt): the console has no dynamic loading, so the module is partially
+#                         linked into one object, its own symbols are made local, and its two entry points are renamed
+#                         and registered by src/sa2_android_app.cpp under the name the module registry uses.
 cmake_minimum_required(VERSION 3.25)
 project(sa2_android LANGUAGES C CXX)
 
@@ -15,6 +22,10 @@ set(SA2_GEN_DIR "" CACHE PATH "codegen output folder (codegen/generated)")
 if(NOT SA2_GEN_DIR OR NOT EXISTS "${SA2_GEN_DIR}/renut_init.h")
     message(FATAL_ERROR "SA2_GEN_DIR must hold the codegen output (renut_init.h): run the codegen first.")
 endif()
+set(SA2_DLL_GEN_DIR "${SA2_GEN_DIR}/data_dll")
+if(NOT EXISTS "${SA2_DLL_GEN_DIR}/renut_init.h")
+    message(FATAL_ERROR "No hay código del módulo Data_DLL en ${SA2_DLL_GEN_DIR}: el codegen del segundo módulo falló.")
+endif()
 
 # The SDK, installed by the workflow (-Drexglue_DIR=<prefix>/lib/cmake/rexglue).
 find_package(rexglue 0.10.0 REQUIRED CONFIG)
@@ -26,13 +37,45 @@ if(SA2_GENERATED_COUNT EQUAL 0)
     message(FATAL_ERROR "No generated .cpp files in ${SA2_GEN_DIR}")
 endif()
 
+file(GLOB SA2_DLL_SOURCES CONFIGURE_DEPENDS "${SA2_DLL_GEN_DIR}/*.cpp")
+list(LENGTH SA2_DLL_SOURCES SA2_DLL_COUNT)
+message(STATUS "SA2: ${SA2_DLL_COUNT} generated sources of Data_DLL in ${SA2_DLL_GEN_DIR}")
+if(SA2_DLL_COUNT EQUAL 0)
+    message(FATAL_ERROR "No generated .cpp files in ${SA2_DLL_GEN_DIR}")
+endif()
+
 add_library(sa2_recomp OBJECT ${SA2_GENERATED_SOURCES})
 target_include_directories(sa2_recomp PRIVATE "${SA2_GEN_DIR}")
 target_link_libraries(sa2_recomp PRIVATE rex::runtime)
 rexglue_apply_target_settings(sa2_recomp)
 
+add_library(sa2_data_dll OBJECT ${SA2_DLL_SOURCES})
+target_include_directories(sa2_data_dll PRIVATE "${SA2_DLL_GEN_DIR}" "${SA2_GEN_DIR}")
+target_link_libraries(sa2_data_dll PRIVATE rex::runtime)
+rexglue_apply_target_settings(sa2_data_dll)
+
+# The NDK's own tools (same folder as the clang wrapper): ld.lld for the partial link, llvm-objcopy for the symbols.
+get_filename_component(SA2_NDK_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+find_program(SA2_LD_LLD NAMES ld.lld PATHS "${SA2_NDK_BIN}" NO_DEFAULT_PATH REQUIRED)
+find_program(SA2_OBJCOPY NAMES llvm-objcopy PATHS "${SA2_NDK_BIN}" NO_DEFAULT_PATH REQUIRED)
+
+# One object with the whole stage module. --force-group-allocation: COMDAT groups (inline functions) stay inside the
+# module, as in the Switch build. --localize-hidden makes its hidden symbols local, because both modules are generated
+# under one project name and their globals would collide with the executable's.
+set(SA2_DLL_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/renut_Data_DLL_linked.o")
+add_custom_command(OUTPUT "${SA2_DLL_OBJECT}"
+    COMMAND "${SA2_LD_LLD}" -r --force-group-allocation -o "${SA2_DLL_OBJECT}.tmp" $<TARGET_OBJECTS:sa2_data_dll>
+    COMMAND "${SA2_OBJCOPY}" --localize-hidden
+            --redefine-sym ReXModule_Register=ReXModule_Register_renut_Data_DLL
+            --redefine-sym ReXModule_GetImageInfo=ReXModule_GetImageInfo_renut_Data_DLL
+            "${SA2_DLL_OBJECT}.tmp" "${SA2_DLL_OBJECT}"
+    DEPENDS sa2_data_dll
+    COMMENT "Linking the Data_DLL module into libmain.so"
+    VERBATIM)
+set_source_files_properties("${SA2_DLL_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+
 # SDLActivity loads libmain.so and calls SDL_main in it (rexglue_configure_target adds the SDK's entry point).
-add_library(renut SHARED src/sa2_android_app.cpp)
+add_library(renut SHARED src/sa2_android_app.cpp src/sa2_android_pad.cpp "${SA2_DLL_OBJECT}")
 set_target_properties(renut PROPERTIES OUTPUT_NAME main)
 target_include_directories(renut PRIVATE "${SA2_GEN_DIR}")
 target_link_libraries(renut PRIVATE sa2_recomp rex::runtime)

@@ -10,6 +10,7 @@
 #include <rex/filesystem.h>
 #include <rex/logging.h>
 #include <rex/rex_app.h>
+#include <rex/system/static_modules.h>
 
 #include "generated/renut_init.h"  // PPCImageConfig, from the codegen (codegen/renut_manifest.toml)
 
@@ -17,12 +18,20 @@
 // game, so the value is forced on every start, as the other Android ports do.
 constexpr const char* kSa2LicenseMask = "1";
 
+// The stage module (gd/DLL/xbox 360/Data_DLL.xex), linked into this library by CMakeLists.txt (sa2_data_dll). Its two
+// entry points are renamed at link time; they are registered here, before the game asks the kernel for the module,
+// under the name the generated module registry uses. Without this the game stops with "module has no registered code".
+extern "C" void ReXModule_Register_renut_Data_DLL(rex::runtime::IModuleRegistrar* registrar);
+extern "C" const rex::PPCImageInfo* ReXModule_GetImageInfo_renut_Data_DLL();
+
 class Sa2AndroidApp : public rex::ReXApp {
  public:
   using rex::ReXApp::ReXApp;
 
   // The save folder and the settings file keep sa2-nx's names ("sa2", sa2.toml).
   static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+    rex::system::RegisterStaticModule("renut_Data_DLL", ReXModule_Register_renut_Data_DLL,
+                                      ReXModule_GetImageInfo_renut_Data_DLL);
     return std::unique_ptr<Sa2AndroidApp>(new Sa2AndroidApp(ctx, "sa2", PPCImageConfig));
   }
 
