@@ -8,7 +8,7 @@ index c56ed79..0b7dde2 100644
  
 -#ifdef __APPLE__
 -// Apple libc++ does not expose clock_time_conversion or clock_cast.
-+#if defined(__APPLE__) || defined(REX_PLATFORM_ANDROID)
++#if defined(__APPLE__) || REX_PLATFORM_ANDROID
 +// Apple and NDK libc++ do not expose clock_time_conversion or clock_cast.
  template <class, class>
  struct clock_time_conversion {};
