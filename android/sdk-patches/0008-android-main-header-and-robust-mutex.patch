@@ -1,0 +1,83 @@
+diff --git a/include/rex/main_android.h b/include/rex/main_android.h
+new file mode 100644
+index 0000000..c4d1d75
+--- /dev/null
++++ b/include/rex/main_android.h
+@@ -0,0 +1,17 @@
++#pragma once
++/**
++ * @file        main_android.h
++ * @brief       Android process-level helpers.
++ */
++
++#include <android/api-level.h>
++
++namespace rex {
++
++// API level of the device the process runs on (not the build's minimum).
++inline int GetAndroidApiLevel() {
++  static const int level = android_get_device_api_level();
++  return level;
++}
++
++}  // namespace rex
+diff --git a/src/core/memory_posix.cpp b/src/core/memory_posix.cpp
+index 05c5d62..0b38f9d 100644
+--- a/src/core/memory_posix.cpp
++++ b/src/core/memory_posix.cpp
+@@ -53,8 +53,7 @@
+ 
+ #include <linux/ashmem.h>
+ 
+-// TODO(tomc): Android or maybe na. idk
+-// #include "xenia/base/main_android.h"
++#include <rex/main_android.h>
+ #endif
+ 
+ namespace rex {
+diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
+index 585f85e..ead6126 100644
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -11,6 +11,14 @@
+ 
+ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC, "This file is POSIX-only");
+ 
++// Bionic has no robust mutexes, so EOWNERDEAD never happens there and there is nothing to mark
++// consistent.
++#if REX_PLATFORM_ANDROID
++#define REX_MUTEX_CONSISTENT(m) ((void)(m))
++#else
++#define REX_MUTEX_CONSISTENT(m) pthread_mutex_consistent(m)
++#endif
++
+ #include <signal.h>
+ 
+ #include <atomic>
+@@ -478,7 +486,7 @@ struct WakePoint {
+ class PosixConditionBase {
+  public:
+   PosixConditionBase() {
+-#if REX_PLATFORM_LINUX
++#if REX_PLATFORM_LINUX && !REX_PLATFORM_ANDROID
+     // Use robust mutexes so waits can recover if owner thread terminates.
+     pthread_mutexattr_t attr;
+     if (pthread_mutexattr_init(&attr) == 0) {
+@@ -561,7 +569,7 @@ class PosixConditionBase {
+     auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
+     int lock_result = pthread_mutex_lock(native_mutex);
+     if (lock_result == EOWNERDEAD) {
+-      pthread_mutex_consistent(native_mutex);
++      REX_MUTEX_CONSISTENT(native_mutex);
+     } else if (lock_result != 0) {
+       return WaitResult::kFailed;
+     }
+@@ -672,7 +680,7 @@ class PosixConditionBase {
+         int result = pthread_mutex_trylock(native_mutex);
+         if (result == 0 || result == EOWNERDEAD) {
+           if (result == EOWNERDEAD) {
+-            pthread_mutex_consistent(native_mutex);
++            REX_MUTEX_CONSISTENT(native_mutex);
+           }
+           locks.emplace_back(handles[i]->mutex_, std::adopt_lock);
+         } else {
