@@ -1,0 +1,7 @@
+# Game files and what is made from them: never committed (see codegen/README.md)
+codegen/assets/
+codegen/generated/
+codegen.log
+*.xex
+*.dat
+*.zip

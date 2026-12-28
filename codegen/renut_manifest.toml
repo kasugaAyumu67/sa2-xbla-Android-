@@ -1,0 +1,30 @@
+# Sonic Adventure 2 (Xbox Live Arcade, title 58411202, default.xex 0.0.0.3; image base 0x82000000, entry point
+# 0x82543108, image size 0x02560000). Taken from sa2-nx (ChanseyIsTheBest/sa2-nx, commit 56ecc20d), app/renut_manifest.toml,
+# with the paths changed to this repo's layout. The codegen runs from this folder:
+#   <rexglue> codegen renut_manifest.toml
+#
+# The game files are NOT in this repository. CI (.github/workflows/codegen-sa2.yml) downloads them from secrets into
+# assets/ before running the codegen:
+#   assets/default.xex                          the main module (SA2_XEX_URL)
+#   assets/gd/DLL/xbox 360/Data_DLL.xex         the stage DLL, ~31 MB of stage data (SA2_DATA_DLL_URL)
+#
+# The internal project name stays "renut" (generated/renut_*.h) because the sa2-nx overrides and configs refer to it.
+
+[project]
+sdk_version = "0.10.0"
+name = "renut"
+game_root = "assets"
+
+[entrypoint]
+file_path = "assets/default.xex"
+out_directory_path = "generated"
+includes = ["renut_config.toml"]
+
+# The 360 port's replacement for the GameCube REL overlays: one guest DLL with the stage code, which the game loads at
+# run time (XexLoadImage) from gd/DLL/xbox 360/. Without it the game stops at its entry point. Its codegen keys are the
+# main module's (config/codegen_keys_data_dll.toml, kept equal to renut_config.toml's keys by hand).
+[[modules]]
+guest_path = "gd/DLL/xbox 360/Data_DLL.xex"
+file_path = "assets/gd/DLL/xbox 360/Data_DLL.xex"
+out_directory_path = "generated/data_dll"
+includes = ["overrides_data_dll.toml", "config/codegen_keys_data_dll.toml"]
