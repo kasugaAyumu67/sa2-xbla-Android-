@@ -60,3 +60,9 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log
+
+      - name: Build the Vulkan and runtime targets (Mali-safe patches)
+        run: |
+          set -o pipefail
+          cmake --build sa2-nx/sdk/out/android-probe --target rexgpu-xenos rexruntime \
+            -j"$(nproc)" 2>&1 | tee build.log
