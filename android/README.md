@@ -14,6 +14,7 @@ Port de sa2-nx (ReXGlue, SDK con parches de Android) a Android arm64. Lo hace el
 | 5 | Touch: 4 layouts de sa2 touch, editable, ultrawide sin estirar | `TouchControls.kt`, `EditorPanel.kt`, `sa2_android_pad.cpp` | Hecho; sin compilar ni probar en el teléfono |
 | 6 | Workflow del APK | `android-sa2.yml` (pasos de jniLibs, Gradle, artefacto) | Hecho; primera ejecución pendiente |
 | SDK 15 | Persistencia de la caché de shaders en Android | `android/sdk-patches/0015-*.patch` | Hecho: aplica tras el 0014 (`git apply --check`); sin compilar |
+| 5b | Preparación de shaders en el teléfono (primer arranque tras instalar) | `Sa2Prepare.kt`, `sa2_android_prepare.h`, `sa2_android_pad.cpp`, `sa2_android_app.cpp` | Hecho; sin compilar ni probar |
 | SDK 16 | Caché de pipelines del driver (`VkPipelineCache`) persistida | `android/sdk-patches/0016-*.patch` | Hecho: aplica tras el 0015; sin compilar. Tres funciones añadidas a `device_1_0.inc` |
 
 ### Paso 2 y 3: el módulo de datos
@@ -76,10 +77,32 @@ Lo que falta para que la primera partida tampoco tenga tirones: ver «Lo que fal
   en `sdk-patches/`) es el mismo.
 - Jim (`docs/ANDROID-PORT.md`): «precompilación de shaders antes de jugar» sin resolver en Android.
 
+### Preparación de shaders en el teléfono (paso 5b)
+
+Mismo principio que NFSMW Android Evolved (biblioteca de shaders generada en el dispositivo con la copia del usuario)
+y que el Switch (pipelines grabados y precalentados al arrancar), con nuestro SDK:
+
+1. Tras instalar, el lanzador arranca el juego en modo preparación. No deja jugar hasta que termina.
+2. El juego recorre una ruta fija por menús y un nivel. Es la misma ruta que sa2-nx usa en su entrada guionizada
+   (`26:START,31:A,33:LEFT,35:A,40:A,46:RIGHT:0.5,48:A,70:LY-:30`, con comprobación en PC y emulador: archivo, menús,
+   mapa y City Escape). La ruta se inyecta por el hook de pad, en el mismo punto que el táctil.
+3. Mientras corre, el SDK guarda cada shader y pipeline que crea (`.xsh` y fichero de pipelines) y el driver guarda
+   su caché (0016). Una pulsación empieza en la primera lectura de pad a partir de su instante: un juego lento va
+   tarde, pero no pierde pulsaciones.
+4. Al terminar la ruta, la app se cierra con su apagado normal, que es donde el SDK vacía su caché. `OnShutdown`
+   escribe `prepare.done`, y el lanzador marca el juego como preparado (`shaders-ready`, con la fecha de
+   `default.xex`, así una reinstalación vuelve a preparar).
+
+Límites que conviene saber:
+- La ruta es de tiempo fijo y cubre un nivel. Lo que el juego haga fuera de esa ruta sigue creando pipelines en la
+  primera vez. La cobertura real hay que medirla en el teléfono (los aciertos y fallos de la caché de pipelines).
+- Las duraciones son las de un PC y un emulador. Un teléfono más lento tarda más, no se salta nada.
+- Hace falta comprobar que el SDK escribe el `.xsh` y el driver escribe `driver.vkpc` antes de que el proceso muera.
+
 ## Lo que falta o no está comprobado
 
-1. **Calentamiento de shaders (no hecho).** Con el parche 0015, la caché persiste entre arranques, pero la primera
-   partida sólo se beneficia de lo que ya está guardado. Hace falta una pasada de calentamiento tras instalar el
+1. **Cobertura del calentamiento (pendiente de medir).** El calentamiento existe (paso 5b), pero cubre una ruta de
+   un nivel. Hay que medir en el teléfono qué pipelines faltan después de jugar. Hace falta una pasada de calentamiento tras instalar el
    paquete: arrancar el juego con un modo `--sa2_warmup` que recorra menús y niveles con pulsaciones inyectadas
    (el mismo punto del pad que usa `sa2_android_pad.cpp`) hasta que el SDK haya escrito sus pipelines. Decisión
    pendiente: `async_shader_compilation` (true por defecto en el SDK) evita el bloqueo al encontrar un pipeline

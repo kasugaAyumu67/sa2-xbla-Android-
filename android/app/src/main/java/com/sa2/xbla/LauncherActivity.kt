@@ -36,6 +36,12 @@ class LauncherActivity : ComponentActivity() {
     private lateinit var playButton: Button
     private lateinit var zipButton: Button
     private lateinit var folderButton: Button
+    private lateinit var prepareButton: Button
+
+    // The game's preparation run: the game returns RESULT_OK when it has written its end mark.
+    private val prepareLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        onPrepareResult()
+    }
 
     private val pickZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) installFile(uri)
@@ -84,6 +90,12 @@ class LauncherActivity : ComponentActivity() {
             setOnClickListener { pickFolder.launch(null) }
         }
 
+        prepareButton = Button(this).apply {
+            text = "Preparar shaders"
+            isAllCaps = false
+            setOnClickListener { startPrepare() }
+        }
+
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -94,6 +106,7 @@ class LauncherActivity : ComponentActivity() {
             addView(playButton, lp(pad(12f)))
             addView(zipButton, lp(pad(8f)))
             addView(folderButton, lp(pad(8f)))
+            addView(prepareButton, lp(pad(8f)))
         }
     }
 
@@ -103,11 +116,35 @@ class LauncherActivity : ComponentActivity() {
 
     private fun refresh() {
         val installed = GameImporter.isInstalled(Sa2Paths.gameDir(this))
-        playButton.isEnabled = installed
-        status.text = if (installed)
-            "Juego instalado. Elige otro paquete para reemplazarlo."
-        else
-            "Elige el paquete del juego: un ZIP o una carpeta con los archivos extraídos."
+        val prepared = installed && Sa2Prepare.isPrepared(this)
+        playButton.isEnabled = prepared
+        prepareButton.isEnabled = installed && !prepared
+        status.text = when {
+            !installed -> "Elige el paquete del juego: un ZIP o una carpeta con los archivos extraídos."
+            !prepared -> "Juego instalado. Falta preparar los shaders en este teléfono (una sola vez)."
+            else -> "Listo para jugar. Elige otro paquete para reemplazar el juego."
+        }
+    }
+
+    /** Runs the game once with the route that makes the shaders (Sa2Prepare). Play stays off until it is done. */
+    private fun startPrepare() {
+        if (!GameImporter.isInstalled(Sa2Paths.gameDir(this))) return
+        playButton.isEnabled = false
+        prepareButton.isEnabled = false
+        status.text = "Preparando shaders en el teléfono. Déjala abierta hasta que termine (varios minutos)."
+        val intent = Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_PREPARE, true)
+        prepareLauncher.launch(intent)
+    }
+
+    private fun onPrepareResult() {
+        if (Sa2Prepare.finishedOk(this)) {
+            Sa2Prepare.markPrepared(this)
+            refresh()
+            status.text = "Shaders preparados. Pulsa Jugar."
+        } else {
+            refresh()
+            status.text = "La preparación no terminó. Pulsa Preparar shaders para volver a intentarlo."
+        }
     }
 
     private fun setBusy(busy: Boolean, message: String) {
@@ -116,7 +153,7 @@ class LauncherActivity : ComponentActivity() {
         progress.progress = 0
         zipButton.isEnabled = !busy
         folderButton.isEnabled = !busy
-        playButton.isEnabled = !busy && GameImporter.isInstalled(Sa2Paths.gameDir(this))
+        playButton.isEnabled = !busy && GameImporter.isInstalled(Sa2Paths.gameDir(this)) && Sa2Prepare.isPrepared(this)
     }
 
     private fun fail(message: String) {
@@ -236,7 +273,8 @@ class LauncherActivity : ComponentActivity() {
         zipButton.isEnabled = true
         folderButton.isEnabled = true
         refresh()
-        status.text = "Juego instalado. Pulsa Jugar."
+        // A new install invalidates the preparation (the marker is the installed file's timestamp): prepare it now.
+        if (!Sa2Prepare.isPrepared(this)) startPrepare()
     }
 
     /** Copies a SAF folder into [dst]. Mac metadata (__MACOSX, ._ files) is skipped. */

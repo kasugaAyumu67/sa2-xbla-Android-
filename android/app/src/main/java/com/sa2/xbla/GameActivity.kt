@@ -1,8 +1,11 @@
 package com.sa2.xbla
 
 import android.content.pm.ActivityInfo
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
@@ -12,6 +15,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.TextView
 import org.libsdl.app.SDLActivity
 import java.io.File
 
@@ -24,9 +28,40 @@ import java.io.File
  */
 class GameActivity : SDLActivity() {
     private lateinit var pad: TouchControls
+    private val prepareMode: Boolean by lazy { intent?.getBooleanExtra(EXTRA_PREPARE, false) == true }
+    private val handler = Handler(Looper.getMainLooper())
+    private var progressText: TextView? = null
+
+    companion object {
+        const val EXTRA_PREPARE = "prepare"
+    }
+
+    private val pollPrepare = object : Runnable {
+        override fun run() {
+            val dir = Sa2Prepare.dir(this@GameActivity)
+            val percent = File(dir, "prepare.progress").takeIf { it.isFile }?.readText()?.trim()
+            progressText?.text = "Preparando shaders en el teléfono: ${percent ?: 0}%. No cierres la app."
+            if (File(dir, "prepare.done").isFile) {
+                // The game has stopped (it wrote the end mark on shutdown): report back to the launcher.
+                setResult(RESULT_OK)
+                finish()
+            } else {
+                handler.postDelayed(this, 500)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val appRoot = Sa2Paths.appRoot(this).apply { mkdirs() }
+        if (prepareMode) {
+            Sa2Prepare.clearRun(this)
+            try {
+                Os.setenv("REX_SA2_PREPARE_SCRIPT", Sa2Prepare.SCRIPT, true)
+                Os.setenv("REX_SA2_PREPARE_DIR", Sa2Prepare.dir(this).absolutePath, true)
+            } catch (e: ErrnoException) {
+                Log.e("SA2", "preparation environment not set", e)
+            }
+        }
         try {
             // Settings, saves, logs and the shader cache stay in the app's folder (the SDK reads this at startup).
             Os.setenv("REX_APP_FOLDER", appRoot.absolutePath, true)
@@ -56,6 +91,21 @@ class GameActivity : SDLActivity() {
                 leftMargin = m
             }
         )
+        if (prepareMode) {
+            val label = TextView(this).apply {
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.argb(170, 0, 0, 0))
+                textSize = 14f
+                setPadding(dp(10f).toInt(), dp(6f).toInt(), dp(10f).toInt(), dp(6f).toInt())
+                text = "Preparando shaders en el teléfono…"
+            }
+            progressText = label
+            addContentView(label, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(12f).toInt()
+            })
+            handler.postDelayed(pollPrepare, 500)
+        }
         pad.onEditingChanged = { on ->
             editor.visibility = if (on) View.VISIBLE else View.GONE
             editor.refresh()

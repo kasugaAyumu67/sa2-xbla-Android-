@@ -2,9 +2,11 @@
 // build compiles this file (android/game/CMakeLists.txt). The desktop build is sa2-nx's app/.
 #if defined(__ANDROID__)
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <thread>
 
 #include <rex/cvar.h>
 #include <rex/filesystem.h>
@@ -13,6 +15,11 @@
 #include <rex/system/static_modules.h>
 
 #include "generated/renut_init.h"  // PPCImageConfig, from the codegen (codegen/renut_manifest.toml)
+#include "sa2_android_prepare.h"
+
+namespace rex::system {
+class XThread;
+}
 
 // XAM's license mask (kernel.license_mask) has bit 0 set when the game is bought. Android ships only the full
 // game, so the value is forced on every start, as the other Android ports do.
@@ -51,6 +58,27 @@ class Sa2AndroidApp : public rex::ReXApp {
   void OnPostInitLogging() override {
     SetDefault("gpu_plugin", "xenos");
     ForceFlag("license_mask", kSa2LicenseMask);
+  }
+
+  // Shader preparation (sa2_android_prepare.h): while the route runs, a watcher writes the progress for the launcher;
+  // when the route has ended, it asks the app to quit, and the normal shutdown below writes the end mark.
+  void OnPostLaunchModule(rex::system::XThread* thread) override {
+    (void)thread;
+    if (!sa2::prepare::Active()) return;
+    std::thread([this] {
+      while (true) {
+        sa2::prepare::WriteProgress();
+        if (sa2::prepare::Finished()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      }
+      sa2::prepare::WriteProgress();
+      app_context().CallInUIThread([this] { app_context().QuitFromUIThread(); });
+    }).detach();
+  }
+
+  void OnShutdown() override {
+    // After the game has stopped: the SDK has written its shader storage and saved the driver cache.
+    sa2::prepare::WriteDone();
   }
 
  private:
