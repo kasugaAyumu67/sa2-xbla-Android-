@@ -1,0 +1,63 @@
+// Sonic Adventure 2 on Android, on the ReXGlue v0.10 SDK of sa2-nx (with android/sdk-patches). Only the Android
+// build compiles this file (android/game/CMakeLists.txt). The desktop build is sa2-nx's app/.
+#if defined(__ANDROID__)
+
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+
+#include <rex/cvar.h>
+#include <rex/filesystem.h>
+#include <rex/logging.h>
+#include <rex/rex_app.h>
+
+#include "generated/renut_init.h"  // PPCImageConfig, from the codegen (codegen/renut_manifest.toml)
+
+// XAM's license mask (kernel.license_mask) has bit 0 set when the game is bought. Android ships only the full
+// game, so the value is forced on every start, as the other Android ports do.
+constexpr const char* kSa2LicenseMask = "1";
+
+class Sa2AndroidApp : public rex::ReXApp {
+ public:
+  using rex::ReXApp::ReXApp;
+
+  // The save folder and the settings file keep sa2-nx's names ("sa2", sa2.toml).
+  static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+    return std::unique_ptr<Sa2AndroidApp>(new Sa2AndroidApp(ctx, "sa2", PPCImageConfig));
+  }
+
+ protected:
+  // GameActivity sets REX_APP_FOLDER to the app's files folder. The SDK's executable folder is the read-only native
+  // library directory on Android, so every path is given here.
+  void OnConfigurePaths(rex::PathConfig& paths) override {
+    const char* folder = std::getenv("REX_APP_FOLDER");
+    if (!folder || !*folder) return;  // not started by GameActivity: the SDK's defaults
+    const std::filesystem::path app(folder);
+    paths.game_data_root = app / "game";
+    paths.user_data_root = app / "user";
+    paths.cache_root = app / "cache";
+    paths.config_path = app / "sa2.toml";
+  }
+
+  void OnPostInitLogging() override {
+    SetDefault("gpu_plugin", "xenos");
+    ForceFlag("license_mask", kSa2LicenseMask);
+  }
+
+ private:
+  // Applies only when the player has not set the value (same rule as the other ports).
+  static void SetDefault(const char* name, const char* value) {
+    if (rex::cvar::GetFlagInfo(name) == nullptr) return;  // not registered in this build
+    if (rex::cvar::HasNonDefaultValue(name)) return;      // set explicitly: keep it
+    rex::cvar::SetFlagByName(name, value);
+  }
+
+  static void ForceFlag(const char* name, const char* value) {
+    if (rex::cvar::GetFlagInfo(name) == nullptr) return;  // not registered in this build
+    rex::cvar::SetFlagByName(name, value);
+  }
+};
+
+REX_DEFINE_APP(renut, Sa2AndroidApp::Create)
+
+#endif  // __ANDROID__

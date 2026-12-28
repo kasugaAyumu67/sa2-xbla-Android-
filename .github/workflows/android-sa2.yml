@@ -1,0 +1,181 @@
+# Step 2 of the SA2 Android port: libmain.so for Android, on the ReXGlue SDK of sa2-nx (with android/sdk-patches).
+# One job: it checks the secrets, translates the game (codegen, as in codegen-sa2.yml), builds the SDK and SDL3 for
+# Android and installs them into one prefix, and builds libmain.so from android/game. The APK comes in a later step.
+#
+# Secrets (Settings > Secrets and variables > Actions):
+#   SA2_XEX_URL       direct download URL of default.xex
+#   SA2_DATA_DLL_URL  direct download URL of gd/DLL/xbox 360/Data_DLL.xex from the same package
+name: SA2 Android libmain (sa2-nx SDK + Android patches)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sa2-android-lib-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SA2_NX_REPO: "https://github.com/ChanseyIsTheBest/sa2-nx"
+  SA2_NX_COMMIT: "56ecc20d263709ff5472b9e8a61becf4d4a0e7cf"
+  XEX_SHA1: "8591ADA2D5A07BA4DD2301925E874921E2DAB80E"
+  XEX_SIZE: "10166272"
+  NDK_VERSION: "r28c"
+  ANDROID_API: "29"
+  ABI: "arm64-v8a"
+  ANDROID_STL: "c++_shared"
+
+jobs:
+  libmain:
+    name: Translate SA2, build the Android SDK, build libmain.so
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the secrets
+        env:
+          XEX_URL: ${{ secrets.SA2_XEX_URL }}
+          DLL_URL: ${{ secrets.SA2_DATA_DLL_URL }}
+        run: |
+          test -n "$XEX_URL" || { echo "Falta el secreto SA2_XEX_URL"; exit 1; }
+          test -n "$DLL_URL" || { echo "Falta el secreto SA2_DATA_DLL_URL"; exit 1; }
+          echo "::add-mask::$XEX_URL"
+          echo "::add-mask::$DLL_URL"
+
+      - name: Download default.xex and Data_DLL.xex, and check them
+        env:
+          XEX_URL: ${{ secrets.SA2_XEX_URL }}
+          DLL_URL: ${{ secrets.SA2_DATA_DLL_URL }}
+        run: |
+          XEX_URL="$(printf '%s' "$XEX_URL" | tr -d '[:space:]')"
+          DLL_URL="$(printf '%s' "$DLL_URL" | tr -d '[:space:]')"
+          echo "::add-mask::$XEX_URL"
+          echo "::add-mask::$DLL_URL"
+          mkdir -p codegen/assets/gd/DLL/"xbox 360"
+          code=$(curl -sSL -o codegen/assets/default.xex -w "%{http_code}" "$XEX_URL" || true)
+          test "$code" = "200" || { echo "La descarga de default.xex devolvió HTTP $code"; exit 1; }
+          test "$(stat -c %s codegen/assets/default.xex)" -eq "$XEX_SIZE" || { echo "Tamaño de default.xex incorrecto"; exit 1; }
+          test "$(sha1sum codegen/assets/default.xex | cut -d' ' -f1 | tr a-z A-Z)" = "$XEX_SHA1" \
+            || { echo "SHA-1 de default.xex distinto del esperado"; exit 1; }
+          code=$(curl -sSL -o "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex" -w "%{http_code}" "$DLL_URL" || true)
+          test "$code" = "200" || { echo "La descarga de Data_DLL.xex devolvió HTTP $code"; exit 1; }
+          test "$(head -c4 "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex")" = "XEX2" || { echo "Data_DLL.xex no es un XEX2"; exit 1; }
+
+      - name: Check out sa2-nx at the pinned commit
+        run: |
+          git init -q sa2-nx
+          git -C sa2-nx remote add origin "$SA2_NX_REPO"
+          git -C sa2-nx fetch -q --depth 1 origin "$SA2_NX_COMMIT" || { echo "No se pudo bajar sa2-nx $SA2_NX_COMMIT"; exit 1; }
+          git -C sa2-nx checkout -q FETCH_HEAD
+
+      - name: Apply the Android patches to the SDK
+        run: |
+          shopt -s nullglob
+          for p in "$GITHUB_WORKSPACE"/android/sdk-patches/*.patch; do
+            echo "== $(basename "$p")"
+            git -C sa2-nx apply --check --directory=sdk -p1 "$p" || { echo "El parche no aplica: $(basename "$p")"; exit 1; }
+            git -C sa2-nx apply --directory=sdk -p1 "$p"
+          done
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build cmake gcc-14 g++-14 libstdc++-14-dev pkg-config libx11-xcb-dev libwayland-dev libvulkan-dev libxkbcommon-dev
+          wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 20
+          clang-20 --version | head -1
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Build the code generator (host rexglue, linux-amd64)
+        working-directory: sa2-nx/sdk
+        run: |
+          set -o pipefail
+          cmake --preset linux-amd64 \
+            -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
+            -DCMAKE_CXX_FLAGS="-march=x86-64-v2 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14" \
+            -DCMAKE_C_FLAGS="-march=x86-64-v2 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
+          cmake --build out/build/linux-amd64 --config Release --target rexglue -j "$(nproc)"
+          rexglue="$(find out -name rexglue -type f -perm -u+x | head -1)"
+          test -n "$rexglue" || { echo "No se generó el binario rexglue"; exit 1; }
+          echo "REXGLUE_BIN=$PWD/$rexglue" >> "$GITHUB_ENV"
+
+      - name: Translate the game (codegen/renut_manifest.toml)
+        working-directory: codegen
+        timeout-minutes: 150
+        run: |
+          set -o pipefail
+          rc=0
+          timeout --signal=KILL 9000 "$REXGLUE_BIN" codegen renut_manifest.toml 2>&1 | tee ../codegen.log || rc=$?
+          if [ "$rc" -ne 0 ]; then echo "codegen falló con código $rc"; exit "$rc"; fi
+          test -f generated/renut_init.h || { echo "No se generó renut_init.h"; exit 1; }
+          echo "Archivos generados: $(find generated -type f | wc -l)"
+
+      - name: Build and install the SDK for Android (ReXGlue)
+        timeout-minutes: 150
+        run: |
+          set -o pipefail
+          cmake -S sa2-nx/sdk -B sa2-nx/sdk/out/android-sdk -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=$ANDROID_STL \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/sdk-android" 2>&1 | tee sdk-configure.log
+          cmake --build sa2-nx/sdk/out/android-sdk -j "$(nproc)" 2>&1 | tee sdk-build.log
+          cmake --install sa2-nx/sdk/out/android-sdk 2>&1 | tee sdk-install.log
+
+      - name: Build SDL3 as a shared library and install it into the same prefix
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          test -f sa2-nx/sdk/thirdparty/sdl3/CMakeLists.txt || { echo "No está SDL3 en el SDK"; exit 1; }
+          cmake -S sa2-nx/sdk/thirdparty/sdl3 -B sdl3-shared-build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=$ANDROID_STL \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_EXAMPLES=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PWD/sdk-android"
+          cmake --build sdl3-shared-build -j "$(nproc)"
+          cmake --install sdl3-shared-build
+
+      - name: Check the installed SDK and export SDLActivity's Java side
+        run: |
+          find sdk-android -name 'libSDL3.so' | grep -q . || { echo "libSDL3.so no está instalado"; exit 1; }
+          find sdk-android -name 'librexruntime.so' | grep -q . || { echo "librexruntime.so no está instalado"; exit 1; }
+          find sdk-android -path '*rexglue/rexglueConfig.cmake' | grep -q . || { echo "Falta rexglueConfig.cmake"; exit 1; }
+          f=$(find sa2-nx/sdk/thirdparty/sdl3 -path '*org/libsdl/app/SDLActivity.java' | head -1)
+          test -n "$f" || { echo "No se encuentra SDLActivity.java"; exit 1; }
+          javaroot=$(realpath "$(dirname "$f")/../../..")
+          mkdir -p sdk-android/sdl-java && cp -r "$javaroot/." sdk-android/sdl-java/
+          test -f sdk-android/sdl-java/org/libsdl/app/SDLActivity.java
+
+      - name: Build libmain.so (the game on the Android SDK)
+        timeout-minutes: 150
+        run: |
+          set -o pipefail
+          cmake -S android/game -B android/game/build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=$ANDROID_STL \
+            -DCMAKE_BUILD_TYPE=Release \
+            -Drexglue_DIR="$PWD/sdk-android/lib/cmake/rexglue" \
+            -DCMAKE_PREFIX_PATH="$PWD/sdk-android" \
+            -DSA2_GEN_DIR="$PWD/codegen/generated" 2>&1 | tee game-configure.log
+          cmake --build android/game/build -j "$(nproc)" 2>&1 | tee game-build.log
+          test -f android/game/build/libmain.so || { echo "No se generó libmain.so"; exit 1; }
+          ls -la android/game/build/libmain.so
+          echo "Símbolos sin definir: $(${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D --undefined-only android/game/build/libmain.so | wc -l)"
+
+      - name: Upload the build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-sa2-logs
+          path: |
+            codegen.log
+            sdk-*.log
+            game-*.log
+          if-no-files-found: ignore
