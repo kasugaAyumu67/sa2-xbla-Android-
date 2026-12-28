@@ -40,7 +40,9 @@ jobs:
           shopt -s nullglob
           for p in "$GITHUB_WORKSPACE"/android/sdk-patches/*.patch; do
             echo "== $(basename "$p")"
-            (cd sa2-nx/sdk && git apply -p1 "$p") || { echo "El parche no aplica: $(basename "$p")"; exit 1; }
+            # git apply must run from the repository root: inside sa2-nx/sdk it silently applies nothing (exit 0).
+            git -C sa2-nx apply --check --directory=sdk -p1 "$p" || { echo "El parche no aplica: $(basename "$p")"; exit 1; }
+            git -C sa2-nx apply --directory=sdk -p1 "$p"
           done
 
       - uses: nttld/setup-ndk@v1
