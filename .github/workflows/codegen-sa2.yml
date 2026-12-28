@@ -112,7 +112,7 @@ jobs:
             -DCMAKE_CXX_FLAGS="-march=x86-64-v2 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14" \
             -DCMAKE_C_FLAGS="-march=x86-64-v2 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
           cmake --build out/build/linux-amd64 --config Release --target rexglue -j "$(nproc)"
-          rexglue="$(find out/build/linux-amd64 -name rexglue -type f | head -1)"
+          rexglue="$(find out -name rexglue -type f -perm -u+x | head -1)"
           test -n "$rexglue" || { echo "No se generó el binario rexglue"; exit 1; }
           echo "REXGLUE_BIN=$PWD/$rexglue" >> "$GITHUB_ENV"
 
