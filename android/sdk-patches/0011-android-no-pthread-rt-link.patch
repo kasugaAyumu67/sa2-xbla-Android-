@@ -1,0 +1,14 @@
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+index b7730db..931e833 100644
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -135,6 +135,9 @@ target_include_directories(rexcore PRIVATE
+ 
+ if(APPLE)
+     target_link_libraries(rexcore PRIVATE pthread)
++elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
++    # Bionic has pthread and rt inside libc, and the NDK ships no libpthread or librt.
++    target_link_libraries(rexcore PRIVATE dl)
+ elseif(UNIX)
+     target_link_libraries(rexcore PRIVATE pthread rt dl)
+ endif()
