@@ -95,7 +95,7 @@ jobs:
           test -f sa2-nx/sdk/CMakePresets.json || { echo "No está el SDK en sa2-nx/sdk"; exit 1; }
 
       - name: Install build tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake clang
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake clang pkg-config libx11-xcb-dev libwayland-dev libvulkan-dev libxkbcommon-dev
 
       - name: Build the code generator (rexglue, linux-amd64 preset)
         working-directory: sa2-nx/sdk
