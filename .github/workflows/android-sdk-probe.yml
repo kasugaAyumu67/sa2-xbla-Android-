@@ -1,0 +1,59 @@
+# Configure-only probe of the SA2 SDK for Android (arm64, NDK r28c, API 29). It applies android/sdk-patches/*.patch to the
+# sa2-nx SDK at the pinned commit and runs CMake configure, which fails in seconds when a patch is missing.
+# It does not build anything. The full SDK build is in android-sa2.yml (to come).
+name: SA2 SDK Android probe (configure only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sa2-android-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SA2_NX_REPO: "https://github.com/ChanseyIsTheBest/sa2-nx"
+  SA2_NX_COMMIT: "56ecc20d263709ff5472b9e8a61becf4d4a0e7cf"
+  NDK_VERSION: "r28c"
+  ANDROID_API: "29"
+  ABI: "arm64-v8a"
+
+jobs:
+  configure:
+    name: Configure the SDK for Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out sa2-nx at the pinned commit
+        run: |
+          git init -q sa2-nx
+          git -C sa2-nx remote add origin "$SA2_NX_REPO"
+          git -C sa2-nx fetch -q --depth 1 origin "$SA2_NX_COMMIT" || { echo "No se pudo bajar sa2-nx"; exit 1; }
+          git -C sa2-nx checkout -q FETCH_HEAD
+
+      - name: Apply the Android patches to the SDK
+        run: |
+          shopt -s nullglob
+          for p in "$GITHUB_WORKSPACE"/android/sdk-patches/*.patch; do
+            echo "== $(basename "$p")"
+            (cd sa2-nx/sdk && git apply -p1 "$p") || { echo "El parche no aplica: $(basename "$p")"; exit 1; }
+          done
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake
+
+      - name: Configure (CMake, Android arm64)
+        run: |
+          cmake -S sa2-nx/sdk -B sa2-nx/sdk/out/android-probe -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log
