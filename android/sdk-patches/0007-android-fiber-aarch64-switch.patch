@@ -1,0 +1,90 @@
+diff --git a/include/rex/thread/fiber.h b/include/rex/thread/fiber.h
+index fd967c8..0be8945 100644
+--- a/include/rex/thread/fiber.h
++++ b/include/rex/thread/fiber.h
+@@ -16,7 +16,8 @@
+ 
+ // Switch goes before Linux on purpose: platform.h turns on both, and
+ // Horizon has no <ucontext.h>.
+-#if REX_PLATFORM_SWITCH
++// Android (Bionic) has no ucontext either: it uses the same AArch64 switch as Horizon.
++#if REX_PLATFORM_SWITCH || REX_PLATFORM_ANDROID
+ #include <cstdint>
+ #include <vector>
+ #elif REX_PLATFORM_LINUX || REX_PLATFORM_MAC
+@@ -30,7 +31,7 @@
+ #include <vector>
+ #endif
+ 
+-#if REX_PLATFORM_SWITCH
++#if REX_PLATFORM_SWITCH || REX_PLATFORM_ANDROID
+ /// First C++ code that runs on a new Horizon fiber. It is called by the
+ /// assembly trampoline in fiber_switch.cpp, and never returns.
+ extern "C" [[noreturn]] void rex_fiber_trampoline(void);
+@@ -67,7 +68,7 @@ struct Fiber {
+ #if REX_PLATFORM_WIN32
+   void* handle_ = nullptr;
+   bool is_thread_fiber_ = false;
+-#elif REX_PLATFORM_SWITCH
++#elif REX_PLATFORM_SWITCH || REX_PLATFORM_ANDROID
+  public:
+   /// Registers AAPCS64 requires the callee to preserve. They are all that needs saving in a
+   /// cooperative context switch: the compiler has already saved the volatile ones before calling
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+index a266766..b7730db 100644
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -93,7 +93,6 @@ elseif(UNIX)
+         dynlib_posix.cpp
+         exception_handler_posix.cpp
+         filesystem_posix.cpp
+-        fiber_posix.cpp
+         mapped_memory_posix.cpp
+         math_gcc.cpp
+         memory_posix.cpp
+@@ -104,6 +103,12 @@ elseif(UNIX)
+         system_posix.cpp
+         threading_posix.cpp
+     )
++    if(CMAKE_SYSTEM_NAME STREQUAL "Android")
++        # Bionic has no ucontext. The Horizon AArch64 switch in assembly does the same job.
++        target_sources(rexcore PRIVATE fiber_switch.cpp)
++    else()
++        target_sources(rexcore PRIVATE fiber_posix.cpp)
++    endif()
+ endif()
+ 
+ # Xenos data-format layer (stateless; headers under include/rex/graphics/).
+diff --git a/src/core/fiber_posix.cpp b/src/core/fiber_posix.cpp
+index 349ec02..44cbb7e 100644
+--- a/src/core/fiber_posix.cpp
++++ b/src/core/fiber_posix.cpp
+@@ -17,7 +17,8 @@
+ #endif
+ 
+ #include <rex/platform.h>
+-#if REX_PLATFORM_LINUX || REX_PLATFORM_MAC
++// Android uses fiber_switch.cpp instead: Bionic has no ucontext.
++#if (REX_PLATFORM_LINUX || REX_PLATFORM_MAC) && !REX_PLATFORM_ANDROID
+ 
+ #include <rex/thread/fiber.h>
+ 
+diff --git a/src/core/fiber_switch.cpp b/src/core/fiber_switch.cpp
+index ab7b87e..e58a4ef 100644
+--- a/src/core/fiber_switch.cpp
++++ b/src/core/fiber_switch.cpp
+@@ -29,7 +29,7 @@
+ 
+ #include <rex/platform.h>
+ 
+-#if REX_PLATFORM_SWITCH
++#if REX_PLATFORM_SWITCH || REX_PLATFORM_ANDROID
+ 
+ #include <rex/thread/fiber.h>
+ 
+@@ -174,4 +174,4 @@ extern "C" [[noreturn]] void rex_fiber_trampoline(void) {
+   std::abort();
+ }
+ 
+-#endif  // REX_PLATFORM_SWITCH
++#endif  // REX_PLATFORM_SWITCH || REX_PLATFORM_ANDROID
