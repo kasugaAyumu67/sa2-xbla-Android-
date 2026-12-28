@@ -53,6 +53,7 @@ jobs:
 
       - name: Configure (CMake, Android arm64)
         run: |
+          set -o pipefail
           cmake -S sa2-nx/sdk -B sa2-nx/sdk/out/android-probe -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-$ANDROID_API -DANDROID_STL=c++_shared \
