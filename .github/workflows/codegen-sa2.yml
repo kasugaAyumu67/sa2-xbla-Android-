@@ -11,6 +11,11 @@ name: SA2 codegen (sa2-nx SDK)
 
 on:
   workflow_dispatch:
+    inputs:
+      main_only:
+        description: "Translate only default.xex (leaves out the stage DLL and its secret). For a first check."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,32 +42,40 @@ jobs:
         env:
           XEX_URL: ${{ secrets.SA2_XEX_URL }}
           DLL_URL: ${{ secrets.SA2_DATA_DLL_URL }}
+          MAIN_ONLY: ${{ inputs.main_only }}
         run: |
           test -n "$XEX_URL" || { echo "Falta el secreto SA2_XEX_URL"; exit 1; }
-          test -n "$DLL_URL" || { echo "Falta el secreto SA2_DATA_DLL_URL"; exit 1; }
           echo "::add-mask::$XEX_URL"
-          echo "::add-mask::$DLL_URL"
+          if [ "$MAIN_ONLY" != "true" ]; then
+            test -n "$DLL_URL" || { echo "Falta el secreto SA2_DATA_DLL_URL (o usa main_only para una prueba sin él)"; exit 1; }
+            echo "::add-mask::$DLL_URL"
+          fi
 
-      - name: Download default.xex and Data_DLL.xex, and check them
+      - name: Download default.xex (and Data_DLL.xex unless main_only), and check them
         env:
           XEX_URL: ${{ secrets.SA2_XEX_URL }}
           DLL_URL: ${{ secrets.SA2_DATA_DLL_URL }}
+          MAIN_ONLY: ${{ inputs.main_only }}
         run: |
           echo "::add-mask::$XEX_URL"
-          echo "::add-mask::$DLL_URL"
           mkdir -p codegen/assets/gd/DLL/"xbox 360"
           curl -fsSL -o codegen/assets/default.xex "$XEX_URL" \
             || { echo "La descarga de default.xex falló: la URL está caducada o mal copiada"; exit 1; }
-          curl -fsSL -o "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex" "$DLL_URL" \
-            || { echo "La descarga de Data_DLL.xex falló: la URL está caducada o mal copiada"; exit 1; }
           test "$(stat -c %s codegen/assets/default.xex)" -eq "$XEX_SIZE" \
             || { echo "Tamaño de default.xex distinto del esperado ($XEX_SIZE bytes)"; exit 1; }
           test "$(sha1sum codegen/assets/default.xex | cut -d' ' -f1 | tr a-z A-Z)" = "$XEX_SHA1" \
             || { echo "SHA-1 de default.xex distinto del esperado"; exit 1; }
-          # Both are Xbox 360 executables: they start with the XEX2 magic.
           test "$(head -c4 codegen/assets/default.xex)" = "XEX2" || { echo "default.xex no es un XEX2"; exit 1; }
-          test "$(head -c4 "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex")" = "XEX2" \
-            || { echo "Data_DLL.xex no es un XEX2"; exit 1; }
+          if [ "$MAIN_ONLY" != "true" ]; then
+            echo "::add-mask::$DLL_URL"
+            curl -fsSL -o "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex" "$DLL_URL" \
+              || { echo "La descarga de Data_DLL.xex falló: la URL está caducada o mal copiada"; exit 1; }
+            test "$(head -c4 "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex")" = "XEX2" \
+              || { echo "Data_DLL.xex no es un XEX2"; exit 1; }
+          else
+            echo "main_only: se traduce solo default.xex; se quita el módulo Data_DLL del manifiesto"
+            sed -i '/^\[\[modules\]\]/,$d' codegen/renut_manifest.toml
+          fi
 
       - name: Check out sa2-nx at the pinned commit (its SDK and codegen configs)
         run: |
