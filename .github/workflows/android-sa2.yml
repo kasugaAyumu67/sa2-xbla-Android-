@@ -164,6 +164,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -Drexglue_DIR="$PWD/sdk-android/lib/cmake/rexglue" \
             -DCMAKE_PREFIX_PATH="$PWD/sdk-android" \
+            -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
             -DSA2_GEN_DIR="$PWD/codegen/generated" 2>&1 | tee game-configure.log
           cmake --build android/game/build -j "$(nproc)" 2>&1 | tee game-build.log
           test -f android/game/build/libmain.so || { echo "No se generó libmain.so"; exit 1; }
