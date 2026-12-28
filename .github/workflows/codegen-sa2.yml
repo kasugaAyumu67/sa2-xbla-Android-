@@ -95,15 +95,20 @@ jobs:
           test -f sa2-nx/sdk/CMakePresets.json || { echo "No está el SDK en sa2-nx/sdk"; exit 1; }
 
       - name: Install build tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake clang gcc-14 g++-14 libstdc++-14-dev pkg-config libx11-xcb-dev libwayland-dev libvulkan-dev libxkbcommon-dev
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build cmake gcc-14 g++-14 libstdc++-14-dev pkg-config libx11-xcb-dev libwayland-dev libvulkan-dev libxkbcommon-dev
+          # Ubuntu 24.04's clang 18 reports __cpp_concepts 201907 under -std=c++23, which hides <expected> in libstdc++.
+          # clang 20 from the LLVM project's packages does not have that problem.
+          wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 20
+          clang-20 --version | head -1
 
       - name: Build the code generator (rexglue, linux-amd64 preset)
         working-directory: sa2-nx/sdk
         run: |
-          # The SDK requires Clang 18+. Clang kept picking libstdc++ 13 (no std::expected), so point it at GCC 14
-          # explicitly: libstdc++ 14 has std::expected and floating-point std::from_chars.
+          # The SDK requires Clang 18+; clang 20 with libstdc++ 14 (std::expected, float from_chars).
           test -d /usr/lib/gcc/x86_64-linux-gnu/14 || { echo "No está GCC 14 en /usr/lib/gcc/x86_64-linux-gnu/14"; exit 1; }
           cmake --preset linux-amd64 \
+            -DCMAKE_C_COMPILER=clang-20 -DCMAKE_CXX_COMPILER=clang++-20 \
             -DCMAKE_CXX_FLAGS="-march=x86-64-v2 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14" \
             -DCMAKE_C_FLAGS="-march=x86-64-v2 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
           cmake --build out/build/linux-amd64 --config Release --target rexglue -j "$(nproc)"
