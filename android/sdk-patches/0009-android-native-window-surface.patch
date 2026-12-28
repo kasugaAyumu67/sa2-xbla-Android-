@@ -1,0 +1,122 @@
+diff --git a/include/rex/ui/surface_android.h b/include/rex/ui/surface_android.h
+new file mode 100644
+index 0000000..1a06ee9
+--- /dev/null
++++ b/include/rex/ui/surface_android.h
+@@ -0,0 +1,32 @@
++#pragma once
++/**
++ * @file        ui/surface_android.h
++ * @brief       ANativeWindow surface for Android (the window is owned by SDL3).
++ */
++
++#include <rex/ui/surface.h>
++
++struct ANativeWindow;
++struct SDL_Window;
++
++namespace rex {
++namespace ui {
++
++class AndroidNativeWindowSurface final : public Surface {
++ public:
++  // `window` is borrowed: SDL3 owns the ANativeWindow and the SDL_Window.
++  AndroidNativeWindowSurface(SDL_Window* sdl_window, ANativeWindow* window)
++      : sdl_window_(sdl_window), window_(window) {}
++  TypeIndex GetType() const override { return kTypeIndex_AndroidNativeWindow; }
++  ANativeWindow* window() const { return window_; }
++
++ protected:
++  bool GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const override;
++
++ private:
++  SDL_Window* sdl_window_;
++  ANativeWindow* window_;
++};
++
++}  // namespace ui
++}  // namespace rex
+diff --git a/src/ui/CMakeLists.txt b/src/ui/CMakeLists.txt
+index 842b448..ef1efed 100644
+--- a/src/ui/CMakeLists.txt
++++ b/src/ui/CMakeLists.txt
+@@ -85,6 +85,10 @@ elseif(APPLE)
+     set(REXUI_PLATFORM_SOURCES
+         surface_mac.cpp
+     )
++elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
++    set(REXUI_PLATFORM_SOURCES
++        surface_android.cpp
++    )
+ else()
+     set(REXUI_PLATFORM_SOURCES
+         surface_gnulinux.cpp
+@@ -176,6 +180,9 @@ if(UNIX AND NOT APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
+         ${X11_XCB_LIBRARIES}
+         ${WAYLAND_LIBRARIES}
+     )
++elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
++    # ANativeWindow comes from the NDK's libandroid.
++    target_link_libraries(rexui PUBLIC android)
+ elseif(APPLE)
+     target_link_libraries(rexui PRIVATE "-framework CoreFoundation")
+ endif()
+diff --git a/src/ui/surface_android.cpp b/src/ui/surface_android.cpp
+new file mode 100644
+index 0000000..e0ae94f
+--- /dev/null
++++ b/src/ui/surface_android.cpp
+@@ -0,0 +1,25 @@
++/**
++ * @file        ui/surface_android.cpp
++ * @brief       ANativeWindow surface for Android.
++ */
++
++#include <rex/ui/surface_android.h>
++
++#include <SDL3/SDL_video.h>
++
++namespace rex {
++namespace ui {
++
++bool AndroidNativeWindowSurface::GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const {
++  int pixel_width = 0;
++  int pixel_height = 0;
++  if (!SDL_GetWindowSizeInPixels(sdl_window_, &pixel_width, &pixel_height)) {
++    return false;
++  }
++  width_out = uint32_t(pixel_width);
++  height_out = uint32_t(pixel_height);
++  return true;
++}
++
++}  // namespace ui
++}  // namespace rex
+diff --git a/src/ui/window_sdl.cpp b/src/ui/window_sdl.cpp
+index 9a053db..5b2fec4 100644
+--- a/src/ui/window_sdl.cpp
++++ b/src/ui/window_sdl.cpp
+@@ -35,6 +35,8 @@
+ #include <SDL3/SDL_metal.h>
+ 
+ #include <rex/ui/surface_mac.h>
++#elif REX_PLATFORM_ANDROID
++#include <rex/ui/surface_android.h>
+ #else
+ #include <X11/Xlib-xcb.h>
+ #include <rex/ui/surface_gnulinux.h>
+@@ -405,6 +407,14 @@ std::unique_ptr<Surface> WindowSDL::CreateSurfaceImpl(Surface::TypeFlags allowed
+       SDL_Metal_DestroyView(metal_view);
+     }
+   }
++#elif REX_PLATFORM_ANDROID
++  if (allowed_types & Surface::kTypeFlag_AndroidNativeWindow) {
++    auto* native_window = static_cast<ANativeWindow*>(SDL_GetPointerProperty(
++        SDL_GetWindowProperties(sdl_window_), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
++    if (native_window) {
++      return std::make_unique<AndroidNativeWindowSurface>(sdl_window_, native_window);
++    }
++  }
+ #else
+   SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window_);
+   if (allowed_types & Surface::kTypeFlag_WaylandSurface) {
