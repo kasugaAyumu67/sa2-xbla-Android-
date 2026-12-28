@@ -100,9 +100,12 @@ jobs:
       - name: Build the code generator (rexglue, linux-amd64 preset)
         working-directory: sa2-nx/sdk
         run: |
-          # The SDK requires Clang 18+. Clang uses the newest libstdc++ installed: libstdc++ 14 (installed above)
-          # has std::expected and floating-point std::from_chars, which libstdc++ 13 and libc++ 18 lack.
-          cmake --preset linux-amd64
+          # The SDK requires Clang 18+. Clang kept picking libstdc++ 13 (no std::expected), so point it at GCC 14
+          # explicitly: libstdc++ 14 has std::expected and floating-point std::from_chars.
+          test -d /usr/lib/gcc/x86_64-linux-gnu/14 || { echo "No está GCC 14 en /usr/lib/gcc/x86_64-linux-gnu/14"; exit 1; }
+          cmake --preset linux-amd64 \
+            -DCMAKE_CXX_FLAGS="-march=x86-64-v2 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14" \
+            -DCMAKE_C_FLAGS="-march=x86-64-v2 --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/14"
           cmake --build out/build/linux-amd64 --config Release --target rexglue -j "$(nproc)"
           rexglue="$(find out/build/linux-amd64 -name rexglue -type f | head -1)"
           test -n "$rexglue" || { echo "No se generó el binario rexglue"; exit 1; }
