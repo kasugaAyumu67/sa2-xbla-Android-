@@ -74,8 +74,10 @@ add_custom_command(OUTPUT "${SA2_DLL_OBJECT}"
     VERBATIM)
 set_source_files_properties("${SA2_DLL_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 
+# Source files: sa2_android_app.cpp (entry, module registration), sa2_android_pad.cpp (touch hook),
+# sa2_android_install.cpp (STFS package extraction for the launcher).
 # SDLActivity loads libmain.so and calls SDL_main in it (rexglue_configure_target adds the SDK's entry point).
-add_library(renut SHARED src/sa2_android_app.cpp src/sa2_android_pad.cpp "${SA2_DLL_OBJECT}")
+add_library(renut SHARED src/sa2_android_app.cpp src/sa2_android_pad.cpp src/sa2_android_install.cpp "${SA2_DLL_OBJECT}")
 set_target_properties(renut PROPERTIES OUTPUT_NAME main)
 target_include_directories(renut PRIVATE "${SA2_GEN_DIR}")
 target_link_libraries(renut PRIVATE sa2_recomp rex::runtime)

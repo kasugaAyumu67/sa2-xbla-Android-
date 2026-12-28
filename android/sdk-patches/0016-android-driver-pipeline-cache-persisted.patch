@@ -1,0 +1,188 @@
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 5453b81..d1d4371 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -433,6 +433,8 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+   std::vector<PipelineStoredDescription> pipeline_stored_descriptions;
+   // <Shader hash, modification bits>.
+   std::set<std::pair<uint64_t, uint64_t>> shader_translations_needed;
++  // Driver pipeline cache: loaded before any pipeline is created in this run (android sdk-patch 0016).
++  LoadDriverPipelineCache(shader_storage_shareable_root / fmt::format("{:08X}.driver.vkpc", title_id));
+   auto pipeline_storage_file_path =
+       shader_storage_shareable_root /
+       fmt::format("{:08X}.{}.vk.xpso", title_id, edram_fragment_shader_interlock ? "fsi" : "fbo");
+@@ -745,7 +747,112 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+   storage_write_thread_->set_name("Vulkan Storage writer");
+ }
+ 
++// Driver pipeline cache (android sdk-patch 0016). The file is the driver's own blob behind a small header: a magic,
++// the driver version it was made by, and a hash of the blob. A file that does not match is ignored; the driver also
++// checks its own header (vendor, device, UUID) and ignores a blob that is not its own.
++namespace {
++constexpr uint32_t kDriverPipelineCacheMagic = 0x43504B56;  // 'VKPC'
++constexpr uint64_t kDriverPipelineCacheMaxSize = 256ull << 20;
++struct DriverPipelineCacheHeader {
++  uint32_t magic;
++  uint32_t driver_version;
++  uint64_t data_size;
++  uint64_t data_hash;
++};
++}  // namespace
++
++void VulkanPipelineCache::LoadDriverPipelineCache(const std::filesystem::path& path) {
++  const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
++  const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
++  const VkDevice device = vulkan_device->device();
++  const uint32_t driver_version = vulkan_device->properties().driverVersion;
++
++  std::vector<uint8_t> data;
++  if (FILE* file = rex::filesystem::OpenFile(path, "rb")) {
++    DriverPipelineCacheHeader header = {};
++    if (fread(&header, sizeof(header), 1, file) == 1 && header.magic == kDriverPipelineCacheMagic &&
++        header.driver_version == driver_version && header.data_size > 0 &&
++        header.data_size <= kDriverPipelineCacheMaxSize) {
++      data.resize(size_t(header.data_size));
++      if (fread(data.data(), 1, data.size(), file) != data.size() ||
++          XXH3_64bits(data.data(), data.size()) != header.data_hash) {
++        data.clear();
++      }
++    }
++    fclose(file);
++  }
++
++  VkPipelineCacheCreateInfo create_info = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
++  create_info.initialDataSize = data.size();
++  create_info.pInitialData = data.empty() ? nullptr : data.data();
++  VkPipelineCache cache = VK_NULL_HANDLE;
++  if (dfn.vkCreatePipelineCache(device, &create_info, nullptr, &cache) != VK_SUCCESS) {
++    // The driver refused the data: start empty.
++    create_info.initialDataSize = 0;
++    create_info.pInitialData = nullptr;
++    if (dfn.vkCreatePipelineCache(device, &create_info, nullptr, &cache) != VK_SUCCESS) {
++      cache = VK_NULL_HANDLE;
++    }
++  }
++  std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
++  driver_pipeline_cache_ = cache;
++  driver_pipeline_cache_path_ = path;
++  REXGPU_INFO("VulkanPipelineCache: driver pipeline cache {} ({} bytes from the file)",
++              rex::path_to_utf8(path), data.size());
++}
++
++void VulkanPipelineCache::SaveDriverPipelineCache() {
++  std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
++  if (driver_pipeline_cache_ == VK_NULL_HANDLE || driver_pipeline_cache_path_.empty()) {
++    return;
++  }
++  const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
++  const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
++  const VkDevice device = vulkan_device->device();
++
++  size_t size = 0;
++  if (dfn.vkGetPipelineCacheData(device, driver_pipeline_cache_, &size, nullptr) != VK_SUCCESS || size == 0) {
++    return;
++  }
++  std::vector<uint8_t> data(size);
++  if (dfn.vkGetPipelineCacheData(device, driver_pipeline_cache_, &size, data.data()) != VK_SUCCESS || size == 0) {
++    return;
++  }
++  data.resize(size);
++
++  // Written beside the file and renamed over it: a process killed while writing leaves the previous file whole.
++  std::filesystem::path temp = driver_pipeline_cache_path_;
++  temp += ".tmp";
++  FILE* file = rex::filesystem::OpenFile(temp, "wb");
++  if (!file) {
++    return;
++  }
++  const DriverPipelineCacheHeader header = {kDriverPipelineCacheMagic, vulkan_device->properties().driverVersion,
++                                            data.size(), XXH3_64bits(data.data(), data.size())};
++  bool ok = fwrite(&header, sizeof(header), 1, file) == 1 && fwrite(data.data(), 1, data.size(), file) == data.size();
++  ok = fclose(file) == 0 && ok;
++  std::error_code ec;
++  if (ok) {
++    std::filesystem::rename(temp, driver_pipeline_cache_path_, ec);
++    ok = !ec;
++  }
++  if (!ok) {
++    std::filesystem::remove(temp, ec);
++  }
++}
++
+ void VulkanPipelineCache::ShutdownShaderStorage() {
++  // The driver pipeline cache goes out with the storage: saved, then destroyed (pipelines already made stay valid).
++  SaveDriverPipelineCache();
++  {
++    std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
++    if (driver_pipeline_cache_ != VK_NULL_HANDLE) {
++      const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
++      vulkan_device->functions().vkDestroyPipelineCache(vulkan_device->device(), driver_pipeline_cache_, nullptr);
++      driver_pipeline_cache_ = VK_NULL_HANDLE;
++    }
++    driver_pipeline_cache_path_.clear();
++  }
+   if (storage_write_thread_) {
+     {
+       std::lock_guard<std::mutex> lock(storage_write_request_lock_);
+@@ -3554,8 +3661,13 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+ #if REX_PLATFORM_SWITCH
+   RexSwitchPerfCount(16);
+ #endif
+-  VkResult create_result = dfn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1,
+-                                                         &pipeline_create_info, nullptr, &pipeline);
++  VkResult create_result;
++  {
++    // The driver pipeline cache is externally synchronised: one creation at a time takes its lock.
++    std::lock_guard<std::mutex> cache_lock(driver_pipeline_cache_lock_);
++    create_result = dfn.vkCreateGraphicsPipelines(device, driver_pipeline_cache_, 1, &pipeline_create_info, nullptr,
++                                                  &pipeline);
++  }
+   if (create_result != VK_SUCCESS) {
+     uint64_t ps_hash = creation_arguments.pixel_shader
+                            ? creation_arguments.pixel_shader->shader().ucode_data_hash()
+diff --git a/include/rex/graphics/vulkan/pipeline_cache.h b/include/rex/graphics/vulkan/pipeline_cache.h
+index 84470d0..3dd52d6 100644
+--- a/include/rex/graphics/vulkan/pipeline_cache.h
++++ b/include/rex/graphics/vulkan/pipeline_cache.h
+@@ -439,6 +439,13 @@ class VulkanPipelineCache {
+   // when switching the storage.
+   uint32_t shader_storage_index_ = 0;
+   bool shader_storage_file_flush_needed_ = false;
++  // Driver pipeline cache (VkPipelineCache): the driver's compiled-pipeline blob, kept between runs in the shareable
++  // storage folder (android sdk-patch 0016). Externally synchronised: every use takes driver_pipeline_cache_lock_.
++  std::mutex driver_pipeline_cache_lock_;
++  VkPipelineCache driver_pipeline_cache_ = VK_NULL_HANDLE;
++  std::filesystem::path driver_pipeline_cache_path_;
++  void LoadDriverPipelineCache(const std::filesystem::path& path);
++  void SaveDriverPipelineCache();
+ 
+   // Pipeline storage output stream, for preload in the next emulator runs.
+   FILE* pipeline_storage_file_ = nullptr;
+diff --git a/include/rex/ui/vulkan/functions/device_1_0.inc b/include/rex/ui/vulkan/functions/device_1_0.inc
+index 267d731..adaa8c5 100644
+--- a/include/rex/ui/vulkan/functions/device_1_0.inc
++++ b/include/rex/ui/vulkan/functions/device_1_0.inc
+@@ -43,6 +43,7 @@ XE_UI_VULKAN_FUNCTION(vkCreateFramebuffer)
+ XE_UI_VULKAN_FUNCTION(vkCreateGraphicsPipelines)
+ XE_UI_VULKAN_FUNCTION(vkCreateImage)
+ XE_UI_VULKAN_FUNCTION(vkCreateImageView)
++XE_UI_VULKAN_FUNCTION(vkCreatePipelineCache)
+ XE_UI_VULKAN_FUNCTION(vkCreatePipelineLayout)
+ XE_UI_VULKAN_FUNCTION(vkCreateQueryPool)
+ XE_UI_VULKAN_FUNCTION(vkCreateRenderPass)
+@@ -59,6 +60,7 @@ XE_UI_VULKAN_FUNCTION(vkDestroyFramebuffer)
+ XE_UI_VULKAN_FUNCTION(vkDestroyImage)
+ XE_UI_VULKAN_FUNCTION(vkDestroyImageView)
+ XE_UI_VULKAN_FUNCTION(vkDestroyPipeline)
++XE_UI_VULKAN_FUNCTION(vkDestroyPipelineCache)
+ XE_UI_VULKAN_FUNCTION(vkDestroyPipelineLayout)
+ XE_UI_VULKAN_FUNCTION(vkDestroyQueryPool)
+ XE_UI_VULKAN_FUNCTION(vkDestroyRenderPass)
+@@ -72,6 +74,7 @@ XE_UI_VULKAN_FUNCTION(vkGetBufferMemoryRequirements)
+ XE_UI_VULKAN_FUNCTION(vkGetDeviceQueue)
+ XE_UI_VULKAN_FUNCTION(vkGetFenceStatus)
+ XE_UI_VULKAN_FUNCTION(vkGetImageMemoryRequirements)
++XE_UI_VULKAN_FUNCTION(vkGetPipelineCacheData)
+ XE_UI_VULKAN_FUNCTION(vkInvalidateMappedMemoryRanges)
+ XE_UI_VULKAN_FUNCTION(vkMapMemory)
+ XE_UI_VULKAN_FUNCTION(vkResetCommandPool)

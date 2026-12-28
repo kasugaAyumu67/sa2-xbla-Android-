@@ -21,10 +21,15 @@ import java.io.IOException
  * Installs the game from the user's own copy and starts it. Two ways in, both through the system file picker:
  *   - a ZIP with the package's files extracted (default.xex, gd/DLL/xbox 360/Data_DLL.xex, ...)
  *   - a folder with the same files
- * The files are checked (size and SHA-1 of default.xex, the XEX2 header of Data_DLL.xex) before they replace the
- * installed game. A raw Xbox LIVE (STFS) package is refused: reading STFS is not on Android yet.
+ *   - the Xbox LIVE package itself (a file with no extension, magic "LIVE")
+ * A raw Xbox LIVE (STFS) package is also accepted: the SDK's own reader extracts it (native code). The files are
+ * checked (size and SHA-1 of default.xex, the XEX2 header of Data_DLL.xex) before they replace the installed game.
  */
 class LauncherActivity : ComponentActivity() {
+    companion object {
+        /** Sonic Adventure 2 (XBLA) title ID, the one in the STFS header and in codegen/renut_config.toml. */
+        const val SA2_TITLE_ID = 0x58411202L
+    }
 
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
@@ -33,7 +38,7 @@ class LauncherActivity : ComponentActivity() {
     private lateinit var folderButton: Button
 
     private val pickZip = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) installZip(uri)
+        if (uri != null) installFile(uri)
     }
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) installFolder(uri)
@@ -118,29 +123,92 @@ class LauncherActivity : ComponentActivity() {
         setBusy(false, message)
     }
 
+    /** Picks a ZIP, or a raw STFS package (Xbox LIVE), by the file's first bytes. */
+    private fun installFile(uri: Uri) {
+        if (isRawStfs(uri)) installStfs(uri) else installZip(uri)
+    }
+
     private fun installZip(uri: Uri) {
-        if (isRawStfs(uri)) {
-            fail("Ese archivo es un paquete STFS de Xbox LIVE. Su lector no está en Android todavía: " +
-                    "extrae los archivos con el script de PC y elige el ZIP o la carpeta resultante.")
-            return
-        }
         val size = sizeOf(uri)
         setBusy(true, "Instalando desde el ZIP…")
         Thread {
             val gameDir = Sa2Paths.gameDir(this)
+            var staging: File? = null
             try {
-                val staging = GameImporter.newStaging(gameDir)
+                val dir = GameImporter.newStaging(gameDir)
+                staging = dir
                 contentResolver.openInputStream(uri)?.use { input ->
-                    GameImporter.extractZip(input, size, staging) { raw, total, _ ->
+                    GameImporter.extractZip(input, size, dir) { raw, total, _ ->
                         if (total > 0) runOnUiThread { progress.progress = (raw * 1000 / total).toInt() }
                     }
                 } ?: throw IOException("No se pudo abrir el ZIP")
-                GameImporter.commit(staging, gameDir)
+                GameImporter.commit(dir, gameDir)
                 runOnUiThread { done() }
             } catch (e: Exception) {
+                staging?.let { GameImporter.deleteRecursively(it) }
                 runOnUiThread { fail(e.message ?: "No se pudo instalar el juego") }
             }
         }.start()
+    }
+
+    /**
+     * A raw Xbox LIVE package: copied to the cache folder (the SDK reads files, not content:// URIs), checked for the
+     * title ID of Sonic Adventure 2, then extracted with the SDK's STFS reader into the staging folder.
+     */
+    private fun installStfs(uri: Uri) {
+        val size = sizeOf(uri)
+        setBusy(true, "Copiando el paquete STFS…")
+        Thread {
+            val gameDir = Sa2Paths.gameDir(this)
+            val pkg = File(cacheDir, "sa2-package.live")
+            var staging: File? = null
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    pkg.outputStream().use { out -> copyWithProgress(input, out, size) }
+                } ?: throw IOException("No se pudo abrir el paquete")
+
+                val titleId = readTitleId(pkg)
+                if (titleId != SA2_TITLE_ID) {
+                    throw IOException("Ese paquete no es Sonic Adventure 2 (título %08X).".format(titleId))
+                }
+                runOnUiThread { progress.visibility = View.GONE; status.text = "Extrayendo el paquete…" }
+                val dir = GameImporter.newStaging(gameDir)
+                staging = dir
+                val error = NativeBridge.extractStfs(pkg, dir)
+                if (error.isNotEmpty()) throw IOException(error)
+                GameImporter.commit(dir, gameDir)
+                runOnUiThread { done() }
+            } catch (e: Exception) {
+                staging?.let { GameImporter.deleteRecursively(it) }
+                runOnUiThread { fail(e.message ?: "No se pudo instalar el juego") }
+            } finally {
+                pkg.delete()
+            }
+        }.start()
+    }
+
+    private fun copyWithProgress(input: java.io.InputStream, out: java.io.OutputStream, total: Long) {
+        val buf = ByteArray(1 shl 16)
+        var done = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            done += n
+            if (total > 0) runOnUiThread { progress.progress = (done * 1000 / total).toInt() }
+        }
+    }
+
+    /** Title ID from an STFS header: big-endian at 0x360 (the same offset ContentManager and the port's extractor use). */
+    private fun readTitleId(pkg: File): Long {
+        java.io.RandomAccessFile(pkg, "r").use { f ->
+            val head = ByteArray(0x364)
+            f.readFully(head)
+            val magic = String(head, 0, 4, Charsets.US_ASCII)
+            if (magic != "LIVE" && magic != "PIRS" && magic != "CON ") throw IOException("No es un paquete STFS")
+            return ((head[0x360].toLong() and 0xFF) shl 24) or ((head[0x361].toLong() and 0xFF) shl 16) or
+                ((head[0x362].toLong() and 0xFF) shl 8) or (head[0x363].toLong() and 0xFF)
+        }
     }
 
     private fun installFolder(treeUri: Uri) {

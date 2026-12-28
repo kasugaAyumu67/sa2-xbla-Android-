@@ -1,6 +1,7 @@
 package com.sa2.xbla
 
 import android.util.Log
+import java.io.File
 
 /**
  * Calls into libmain.so (android/game/src/sa2_android_pad.cpp).
@@ -19,5 +20,14 @@ object NativeBridge {
         if (loaded) setPad(buttons, 0, 0, lx, ly)
     }
 
+    /**
+     * Extracts an Xbox LIVE (STFS) package into [outDir] with the SDK's own reader (android/game/src/sa2_android_install.cpp).
+     * Returns "" on success, otherwise the message to show.
+     */
+    fun extractStfs(pkg: File, outDir: File): String =
+        if (loaded) extractStfsNative(pkg.absolutePath, outDir.absolutePath)
+        else "No se pudo cargar libmain.so"
+
     @JvmStatic private external fun setPad(buttons: Int, lt: Int, rt: Int, lx: Int, ly: Int)
+    @JvmStatic private external fun extractStfsNative(pkg: String, outDir: String): String
 }

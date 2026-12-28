@@ -1,0 +1,23 @@
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index be83c72..5453b81 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -445,6 +445,10 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+     return;
+   }
+   pipeline_storage_file_flush_needed_ = false;
++  // Android (bionic): an a+ stream starts reading at the END of the file (glibc starts at the beginning), so the
++  // header read below failed on every start, the file was truncated and nothing persisted across runs.
++  // Position at the start before reading.
++  rex::filesystem::Seek(pipeline_storage_file_, 0, SEEK_SET);
+   // 'XEPS'.
+   const uint32_t pipeline_storage_magic = 0x53504558;
+   const uint32_t pipeline_storage_magic_api = edram_fragment_shader_interlock ? 1u : 0u;
+@@ -530,6 +534,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+     return;
+   }
+   ++shader_storage_index_;
++  rex::filesystem::Seek(shader_storage_file_, 0, SEEK_SET);
+   shader_storage_file_flush_needed_ = false;
+   struct {
+     uint32_t magic;
