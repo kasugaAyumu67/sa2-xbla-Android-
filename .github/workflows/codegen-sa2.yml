@@ -57,10 +57,17 @@ jobs:
           DLL_URL: ${{ secrets.SA2_DATA_DLL_URL }}
           MAIN_ONLY: ${{ inputs.main_only }}
         run: |
+          # Pasted secrets often carry a space or a newline at the end: drop all whitespace before using them.
+          XEX_URL="$(printf '%s' "$XEX_URL" | tr -d '[:space:]')"
+          DLL_URL="$(printf '%s' "$DLL_URL" | tr -d '[:space:]')"
           echo "::add-mask::$XEX_URL"
           mkdir -p codegen/assets/gd/DLL/"xbox 360"
-          curl -fsSL -o codegen/assets/default.xex "$XEX_URL" \
-            || { echo "La descarga de default.xex falló: la URL está caducada o mal copiada"; exit 1; }
+          code=$(curl -sSL -D /tmp/xex-headers.txt -o codegen/assets/default.xex -w "%{http_code}" "$XEX_URL" || true)
+          if [ "$code" != "200" ]; then
+            echo "La descarga de default.xex devolvió HTTP $code (la URL no es de descarga directa, caducó o exige otra cosa)."
+            echo "Encabezados de respuesta (sin la URL):"; head -20 /tmp/xex-headers.txt | cut -c1-200
+            exit 1
+          fi
           test "$(stat -c %s codegen/assets/default.xex)" -eq "$XEX_SIZE" \
             || { echo "Tamaño de default.xex distinto del esperado ($XEX_SIZE bytes)"; exit 1; }
           test "$(sha1sum codegen/assets/default.xex | cut -d' ' -f1 | tr a-z A-Z)" = "$XEX_SHA1" \
@@ -68,8 +75,9 @@ jobs:
           test "$(head -c4 codegen/assets/default.xex)" = "XEX2" || { echo "default.xex no es un XEX2"; exit 1; }
           if [ "$MAIN_ONLY" != "true" ]; then
             echo "::add-mask::$DLL_URL"
-            curl -fsSL -o "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex" "$DLL_URL" \
-              || { echo "La descarga de Data_DLL.xex falló: la URL está caducada o mal copiada"; exit 1; }
+            echo "::add-mask::$DLL_URL"
+            code=$(curl -sSL -o "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex" -w "%{http_code}" "$DLL_URL" || true)
+            if [ "$code" != "200" ]; then echo "La descarga de Data_DLL.xex devolvió HTTP $code"; exit 1; fi
             test "$(head -c4 "codegen/assets/gd/DLL/xbox 360/Data_DLL.xex")" = "XEX2" \
               || { echo "Data_DLL.xex no es un XEX2"; exit 1; }
           else
