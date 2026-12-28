@@ -1,0 +1,15 @@
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+index b2609da..a266766 100644
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -27,8 +27,8 @@ add_library(rexcore OBJECT
+ )
+ add_library(rex::core ALIAS rexcore)
+ 
+-if(APPLE)
+-    # Apple's libc++ still gates std::jthread/std::stop_token behind the
++if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Android")
++    # Apple's and the NDK's libc++ still gate std::jthread/std::stop_token behind the
+     # experimental-library feature flag. Only timer_queue.cpp uses them, and
+     # neither type crosses a header boundary.
+     set_source_files_properties(timer_queue.cpp PROPERTIES
