@@ -117,6 +117,9 @@ class GameActivity : SDLActivity() {
 
         NativeBridge.vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         NativeBridge.vibrationEnabled = AppSettings.vibration(this)
+        Log.i("SA2", "vibración: ajuste ${AppSettings.vibration(this)}, vibrador ${NativeBridge.vibrator != null}, " +
+            "motor ${NativeBridge.vibrator?.hasVibrator()}, control de amplitud ${NativeBridge.vibrator?.hasAmplitudeControl()}, " +
+            "permiso VIBRATE ${checkSelfPermission("android.permission.VIBRATE") == android.content.pm.PackageManager.PERMISSION_GRANTED}")
 
         if (!prepareMode) {
             val pad8 = dp(8f).toInt()

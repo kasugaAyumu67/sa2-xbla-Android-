@@ -2,6 +2,7 @@ package com.sa2.xbla
 
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 
@@ -23,23 +24,47 @@ object NativeBridge {
     /** The setting (AppSettings.vibration). */
     @Volatile var vibrationEnabled: Boolean = true
 
+    // Diagnostics (logcat, tag SA2): the rumble calls of the game, counted here and summarised every 5 s.
+    private var rumbleCalls = 0L
+    private var rumbleOn = 0L
+    private var rumbleMax = 0
+    private var rumbleFailures = 0L
+    private var rumbleSummaryAt = 0L
+
     /**
      * Called by libmain.so (android/game/src/sa2_android_pad.cpp) with the game's motors, 0..65535 each, on every rumble
      * call of the game. The game sends its rumble again every frame, so each call is a short pulse.
+     * Called from the game thread only.
      */
     @JvmStatic fun onPhoneRumble(left: Int, right: Int) {
-        val v = vibrator ?: return
-        if (!vibrationEnabled) {
-            v.cancel()
-            return
-        }
         val strength = maxOf(left, right)
-        if (strength <= 0) {
-            v.cancel()
-            return
+        rumbleCalls++
+        if (strength > 0) {
+            rumbleOn++
+            if (strength > rumbleMax) rumbleMax = strength
+            if (rumbleOn == 1L) Log.i("SA2", "vibración: primer pulso del juego (motor $strength de 65535)")
         }
-        val amplitude = (strength * 255 / 65535).coerceIn(1, 255)
-        v.vibrate(VibrationEffect.createOneShot(PULSE_MS, amplitude))
+        val now = SystemClock.elapsedRealtime()
+        if (rumbleSummaryAt == 0L) rumbleSummaryAt = now
+        if (now - rumbleSummaryAt >= 5000L) {
+            Log.i("SA2", "vibración, 5 s: $rumbleCalls llamadas del juego, $rumbleOn con motor, el más fuerte $rumbleMax, " +
+                "fallos del teléfono $rumbleFailures, ajuste ${vibrationEnabled}, vibrador ${vibrator != null}")
+            rumbleCalls = 0; rumbleOn = 0; rumbleMax = 0
+            rumbleSummaryAt = now
+        }
+
+        val v = vibrator ?: return
+        try {
+            if (!vibrationEnabled || strength <= 0) {
+                v.cancel()
+                return
+            }
+            val amplitude = (strength * 255 / 65535).coerceIn(1, 255)
+            v.vibrate(VibrationEffect.createOneShot(PULSE_MS, amplitude))
+        } catch (e: Exception) {
+            rumbleFailures++
+            if (rumbleFailures == 1L) Log.e("SA2", "vibración: el teléfono rechazó el pulso", e)
+        }
     }
 
     private const val PULSE_MS = 60L
