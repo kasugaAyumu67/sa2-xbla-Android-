@@ -70,6 +70,13 @@ class LauncherActivity : ComponentActivity() {
         refresh()
     }
 
+    // Coming back from the game: the activity resumes without being created again, so the session summary (written
+    // by GameActivity when it stops) is read here.
+    override fun onResume() {
+        super.onResume()
+        if (::sessionText.isInitialized) refresh()
+    }
+
     private fun buildUi(): View {
         val dp = resources.displayMetrics.density
         fun pad(v: Float) = (v * dp).toInt()
