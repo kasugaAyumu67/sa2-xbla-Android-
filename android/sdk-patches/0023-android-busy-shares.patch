@@ -1,0 +1,237 @@
+diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
+index 397f23e5..4cce5157 100644
+--- a/src/graphics/pipeline/texture/cache.cpp
++++ b/src/graphics/pipeline/texture/cache.cpp
+@@ -127,12 +127,28 @@ REXCVAR_DEFINE_BOOL(pre_mask_resolve_l2_block, true, "GPU",
+ //     "GPU");
+ 
+ #if defined(__ANDROID__)
+-// sa2-xbla (Android): counters for the [perf] line of the presenter (ui/vulkan/vulkan_presenter.cpp).
++// sa2-xbla (Android): counters and busy-time accumulators for the [perf] line (ui/vulkan/vulkan_presenter.cpp).
++#include <chrono>
++#include <cstdint>
+ extern "C" {
+ extern uint64_t sa2_android_draws;
+ extern uint64_t sa2_android_pipelines;
+ extern uint64_t sa2_android_invalid_fetches;
++extern uint64_t sa2_android_ns_draws;
++extern uint64_t sa2_android_ns_textures;
++extern uint64_t sa2_android_ns_pipelines;
++extern uint64_t sa2_android_ns_present;
+ }
++// Adds the time its scope took to *sink (nanoseconds). Atomic: the command processor and the game thread both use it.
++struct Sa2AndroidTimer {
++  uint64_t* sink;
++  std::chrono::steady_clock::time_point start;
++  explicit Sa2AndroidTimer(uint64_t* s) : sink(s), start(std::chrono::steady_clock::now()) {}
++  ~Sa2AndroidTimer() {
++    __atomic_fetch_add(sink, uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                          std::chrono::steady_clock::now() - start).count()), __ATOMIC_RELAXED);
++  }
++};
+ #endif
+ 
+ namespace rex::graphics {
+@@ -911,6 +927,9 @@ bool TextureCache::LoadTextureData(Texture& texture) {
+ 
+ void TextureCache::BindingInfoFromFetchConstant(const xenos::xe_gpu_texture_fetch_t& fetch,
+                                                 TextureKey& key_out, uint8_t* swizzled_signs_out) {
++#if defined(__ANDROID__)
++  Sa2AndroidTimer sa2_texture_timer(&sa2_android_ns_textures);
++#endif
+   // Reset the key and the signedness.
+   key_out.MakeInvalid();
+   if (swizzled_signs_out != nullptr) {
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 6d27aa41..00536695 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -78,12 +78,28 @@ REXCVAR_DEFINE_BOOL(vulkan_dynamic_rendering, true, "GPU/Vulkan",
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
+ #if defined(__ANDROID__)
+-// sa2-xbla (Android): counters for the [perf] line of the presenter (ui/vulkan/vulkan_presenter.cpp).
++// sa2-xbla (Android): counters and busy-time accumulators for the [perf] line (ui/vulkan/vulkan_presenter.cpp).
++#include <chrono>
++#include <cstdint>
+ extern "C" {
+ extern uint64_t sa2_android_draws;
+ extern uint64_t sa2_android_pipelines;
+ extern uint64_t sa2_android_invalid_fetches;
++extern uint64_t sa2_android_ns_draws;
++extern uint64_t sa2_android_ns_textures;
++extern uint64_t sa2_android_ns_pipelines;
++extern uint64_t sa2_android_ns_present;
+ }
++// Adds the time its scope took to *sink (nanoseconds). Atomic: the command processor and the game thread both use it.
++struct Sa2AndroidTimer {
++  uint64_t* sink;
++  std::chrono::steady_clock::time_point start;
++  explicit Sa2AndroidTimer(uint64_t* s) : sink(s), start(std::chrono::steady_clock::now()) {}
++  ~Sa2AndroidTimer() {
++    __atomic_fetch_add(sink, uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                          std::chrono::steady_clock::now() - start).count()), __ATOMIC_RELAXED);
++  }
++};
+ #endif
+ 
+ namespace rex::graphics::vulkan {
+@@ -3644,6 +3660,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+                                        bool major_mode_explicit) {
+ #if defined(__ANDROID__)
+   __atomic_fetch_add(&sa2_android_draws, 1, __ATOMIC_RELAXED);  // sa2-xbla: [perf] line
++  Sa2AndroidTimer sa2_draw_timer(&sa2_android_ns_draws);
+ #endif
+ #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
+   SCOPE_profile_cpu_f("gpu");
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 4b89b4a5..022da094 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -77,12 +77,28 @@ extern "C" void RexSwitchPerfAdd(unsigned id, uint64_t value);
+ #endif
+ 
+ #if defined(__ANDROID__)
+-// sa2-xbla (Android): counters for the [perf] line of the presenter (ui/vulkan/vulkan_presenter.cpp).
++// sa2-xbla (Android): counters and busy-time accumulators for the [perf] line (ui/vulkan/vulkan_presenter.cpp).
++#include <chrono>
++#include <cstdint>
+ extern "C" {
+ extern uint64_t sa2_android_draws;
+ extern uint64_t sa2_android_pipelines;
+ extern uint64_t sa2_android_invalid_fetches;
++extern uint64_t sa2_android_ns_draws;
++extern uint64_t sa2_android_ns_textures;
++extern uint64_t sa2_android_ns_pipelines;
++extern uint64_t sa2_android_ns_present;
+ }
++// Adds the time its scope took to *sink (nanoseconds). Atomic: the command processor and the game thread both use it.
++struct Sa2AndroidTimer {
++  uint64_t* sink;
++  std::chrono::steady_clock::time_point start;
++  explicit Sa2AndroidTimer(uint64_t* s) : sink(s), start(std::chrono::steady_clock::now()) {}
++  ~Sa2AndroidTimer() {
++    __atomic_fetch_add(sink, uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                          std::chrono::steady_clock::now() - start).count()), __ATOMIC_RELAXED);
++  }
++};
+ #endif
+ 
+ namespace rex::graphics::vulkan {
+@@ -3195,6 +3211,9 @@ bool VulkanPipelineCache::TryGetPipelineCreationArgumentsForDescription(
+ 
+ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments& creation_arguments,
+                                                 VkShaderModule fragment_shader_override) {
++#if defined(__ANDROID__)
++  Sa2AndroidTimer sa2_pipeline_timer(&sa2_android_ns_pipelines);
++#endif
+   VkPipeline existing_pipeline =
+       creation_arguments.pipeline->second.pipeline.load(std::memory_order_acquire);
+   bool is_placeholder =
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 5df75c84..7a462867 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -259,7 +259,22 @@ __attribute__((visibility("default"))) uint64_t sa2_android_presented_frames = 0
+ __attribute__((visibility("default"))) uint64_t sa2_android_draws = 0;
+ __attribute__((visibility("default"))) uint64_t sa2_android_pipelines = 0;
+ __attribute__((visibility("default"))) uint64_t sa2_android_invalid_fetches = 0;
++__attribute__((visibility("default"))) uint64_t sa2_android_ns_draws = 0;
++__attribute__((visibility("default"))) uint64_t sa2_android_ns_textures = 0;
++__attribute__((visibility("default"))) uint64_t sa2_android_ns_pipelines = 0;
++__attribute__((visibility("default"))) uint64_t sa2_android_ns_present = 0;
+ }
++
++// Adds the time its scope took to *sink (nanoseconds). Atomic: the command processor and the game thread both use it.
++struct Sa2AndroidTimer {
++  uint64_t* sink;
++  std::chrono::steady_clock::time_point start;
++  explicit Sa2AndroidTimer(uint64_t* s) : sink(s), start(std::chrono::steady_clock::now()) {}
++  ~Sa2AndroidTimer() {
++    __atomic_fetch_add(sink, uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                          std::chrono::steady_clock::now() - start).count()), __ATOMIC_RELAXED);
++  }
++};
+ #endif
+ 
+ namespace shaders {
+@@ -2010,6 +2025,9 @@ bool VulkanPresenter::GuestOutputImage::Initialize() {
+ }
+ 
+ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_drawers) {
++#if defined(__ANDROID__)
++  Sa2AndroidTimer sa2_present_timer(&sa2_android_ns_present);
++#endif
+   // First mark of the fine-grained breakdown. With the switch off this is just a bool.
+   uint64_t profile = PaintedNow();
+ 
+@@ -2840,30 +2858,53 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+   PaintedSpan(kChunkClosing, profile);
+   PaintedDumpIfTouches(PaintContext::kSubmissionCount);
+ #if defined(__ANDROID__)
+-  // sa2-xbla (Android): one more frame on the screen (the app's FPS counter reads it, sa2_android_pad.cpp), and every
+-  // 5 s a [perf] line: the frame rate and the work per frame, to see where the game's time goes.
++  // sa2-xbla (Android): one more frame on the screen (the app's FPS counter reads it, sa2_android_pad.cpp). Every 5 s,
++  // a [perf] line: the frame rate, and the share of the time each part of the game was busy, with the bottleneck.
+   if (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR) {
+     __atomic_fetch_add(&sa2_android_presented_frames, 1, __ATOMIC_RELAXED);
+-    static uint64_t last_frames = 0, last_draws = 0, last_pipelines = 0, last_invalid = 0;
++    struct Snapshot {
++      uint64_t frames, draws, pipelines, invalid, ns_draws, ns_textures, ns_pipelines, ns_present;
++    };
++    static Snapshot last{};
+     static auto last_time = std::chrono::steady_clock::now();
+     const auto now = std::chrono::steady_clock::now();
+     if (now - last_time >= std::chrono::seconds(5)) {
+-      const uint64_t frames = __atomic_load_n(&sa2_android_presented_frames, __ATOMIC_RELAXED);
+-      const uint64_t draws = __atomic_load_n(&sa2_android_draws, __ATOMIC_RELAXED);
+-      const uint64_t pipelines = __atomic_load_n(&sa2_android_pipelines, __ATOMIC_RELAXED);
+-      const uint64_t invalid = __atomic_load_n(&sa2_android_invalid_fetches, __ATOMIC_RELAXED);
++      auto load = [](uint64_t* v) { return __atomic_load_n(v, __ATOMIC_RELAXED); };
++      const Snapshot cur{load(&sa2_android_presented_frames), load(&sa2_android_draws),
++                         load(&sa2_android_pipelines), load(&sa2_android_invalid_fetches),
++                         load(&sa2_android_ns_draws), load(&sa2_android_ns_textures),
++                         load(&sa2_android_ns_pipelines), load(&sa2_android_ns_present)};
+       const double secs = std::chrono::duration<double>(now - last_time).count();
+-      const double df = double(frames - last_frames);
++      const double df = double(cur.frames - last.frames);
+       if (df > 0) {
+-        REXLOG_INFO("[perf] 5 s: {:.1f} fps, {:.2f} ms per frame; draws {} ({:.0f} per frame); new pipelines {}; "
+-                    "invalid texture bindings {} ({:.0f} per frame)",
+-                    df / secs, 1000.0 * secs / df, draws - last_draws, double(draws - last_draws) / df,
+-                    pipelines - last_pipelines, invalid - last_invalid, double(invalid - last_invalid) / df);
++        // Busy shares of the window's wall time. Textures and pipelines run inside draws, so draws alone is what is
++        // left. Presenting waits for the display, so it is busy while the game waits for the screen.
++        auto share = [&](uint64_t now_ns, uint64_t last_ns) {
++          return 100.0 * double(now_ns - last_ns) / (secs * 1e9);
++        };
++        const double tex = share(cur.ns_textures, last.ns_textures);
++        const double pipe = share(cur.ns_pipelines, last.ns_pipelines);
++        const double draws_all = share(cur.ns_draws, last.ns_draws);
++        const double draws = std::max(0.0, draws_all - tex - pipe);
++        const double present = share(cur.ns_present, last.ns_present);
++        const double game = std::max(0.0, 100.0 - present);  // the game thread's time outside presenting
++        const double fps = df / secs;
++        const double command = draws_all;                   // the command processor: draws, textures, pipelines
++        const char* bottleneck;
++        if (fps >= 58.0) {
++          bottleneck = "none (60 fps held)";
++        } else if (command >= game) {
++          bottleneck = "command processor (draws, textures, pipelines)";
++        } else {
++          bottleneck = "game code (the game thread outside presenting)";
++        }
++        REXLOG_INFO("[perf] 5 s: {:.1f} fps ({:.2f} ms per frame). Busy: presenting {:.0f}% (waits for the display), "
++                    "draws {:.0f}%, textures {:.0f}%, pipelines {:.0f}%, game code {:.0f}%. "
++                    "Draws per frame {:.0f}, invalid texture bindings per frame {:.1f}. Bottleneck: {}.",
++                    fps, 1000.0 * secs / df, present, draws, tex, pipe, game,
++                    double(cur.draws - last.draws) / df, double(cur.invalid - last.invalid) / df, bottleneck);
+       }
+-      last_frames = frames;
+-      last_draws = draws;
+-      last_pipelines = pipelines;
+-      last_invalid = invalid;
++      last = cur;
+       last_time = now;
+     }
+   }
