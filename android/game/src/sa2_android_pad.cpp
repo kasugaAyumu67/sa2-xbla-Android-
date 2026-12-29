@@ -247,7 +247,11 @@ void PhoneRumble(uint16_t left, uint16_t right) {
   if (strength) {
     ++on;
     if (strength > strongest) strongest = strength;
-    if (on == 1) REXLOG_INFO("[sa2] phone rumble: the game's first pulse (motor {} of 65535)", strength);
+    static bool announced = false;  // once per run, not once per 5 s window
+    if (!announced) {
+      announced = true;
+      REXLOG_INFO("[sa2] phone rumble: the game's first pulse (motor {} of 65535)", strength);
+    }
   }
   const auto now = std::chrono::steady_clock::now();
   if (now - since >= std::chrono::seconds(5)) {
