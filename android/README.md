@@ -129,3 +129,39 @@ Lo primero que puede fallar, en orden: el codegen de `Data_DLL` (`generated/data
 parcial con `ld.lld -r`, la compilación de Kotlin, la extracción STFS (con un paquete real: el log dice qué entrada
 falla), y el arranque (los logs de `logcat` con etiquetas `SA2`, `SDL` y `rex`). Después del primer arranque, mira
 en `files/sa2/cache/shaders/shareable/` que el `.xsh` crezca: si no crece, el parche 0015 no está aplicado.
+
+## Actualizar la app sin desinstalarla (firma fija)
+
+Android solo instala encima de una app firmada con la misma clave. Sin `SA2_KEYSTORE_B64`, el workflow firma con la clave
+debug del runner, que es distinta en cada ejecución: por eso hay que desinstalar antes de cada build (y se pierden las
+partidas guardadas). Con una clave fija, cada APK se instala sobre el anterior.
+
+Una vez, en tu máquina (guarda el `.jks` fuera del repo):
+
+    keytool -genkeypair -v -keystore sa2-release.jks -alias sa2 -keyalg RSA -keysize 2048 -validity 10000
+
+Después añade en Settings > Secrets and variables > Actions:
+
+- `SA2_KEYSTORE_B64`: `base64 -w0 sa2-release.jks`
+- `SA2_KEYSTORE_PASSWORD`: la contraseña del almacén
+- `SA2_KEY_ALIAS`: `sa2`
+- `SA2_KEY_PASSWORD`: la contraseña de la clave
+
+Importante: si el teléfono tiene instalado un APK firmado con la clave anterior (la de debug), la primera instalación
+con la clave nueva requiere desinstalar una vez. Después ya se actualiza sin perder nada. No guardes el `.jks` ni sus
+contraseñas en el repo; si se pierde la clave, hay que volver a desinstalar.
+
+## Vibración del teléfono
+
+El juego manda su vibración al SDK (`InputSystem::SetState`, parche `sdk-patches/0019-android-phone-rumble.patch`); el
+SDK la pasa a `sa2_android_phone_rumble` (`game/src/sa2_android_pad.cpp`), que la entrega a `NativeBridge.onPhoneRumble`
+(Kotlin) y ahí se usa el motor del teléfono. El juego manda la vibración en cada cuadro, así que cada llamada es un
+pulso corto de 60 ms. Se apaga en el panel de edición ("Vibración: no").
+
+## Ocultar el táctil con mando
+
+Al usar un mando físico (botón o stick), los controles táctiles se ocultan (`GameActivity`) y el pad deja de enviar
+entrada; al tocar la pantalla vuelven. Se apaga en el panel de edición ("Ocultar táctil con mando: no"). Las opciones
+se guardan en `AppSettings` (SharedPreferences `sa2_settings`).
+
+Sin probar en el teléfono todavía: la compilación de Kotlin y del parche 0019 no se ha ejecutado en el runner.

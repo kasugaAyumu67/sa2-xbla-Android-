@@ -1,11 +1,16 @@
 # SA2 Android port: the libmain.so (step 2) and the APK (step 6). The job translates the game (codegen, as in
 # codegen-sa2.yml), builds the ReXGlue SDK and SDL3 (shared) for Android, builds libmain.so (both generated modules:
 # the game and the stage DLL, which is linked into libmain.so), and then builds the APK with Gradle from android/.
-# The APK is an artifact: Sonic-Adventure-2-arm64.apk (signed with the debug key unless SA2_KEYSTORE is set).
+# The APK is an artifact: Sonic-Adventure-2-arm64.apk.
+# Signing: with SA2_KEYSTORE_B64 set, every build is signed with the same key, so a new build installs OVER the old one
+# (its saves stay). Without it the APK is signed with the runner's debug key, which changes on every run, and Android
+# refuses to update the app (it must be uninstalled first, and the saves go with it). See android/README.md.
 #
 # Secrets (Settings > Secrets and variables > Actions):
-#   SA2_XEX_URL       direct download URL of default.xex
-#   SA2_DATA_DLL_URL  direct download URL of gd/DLL/xbox 360/Data_DLL.xex from the same package
+#   SA2_XEX_URL           direct download URL of default.xex
+#   SA2_DATA_DLL_URL      direct download URL of gd/DLL/xbox 360/Data_DLL.xex from the same package
+#   SA2_KEYSTORE_B64      the release keystore (.jks) in base64 (base64 -w0 sa2-release.jks)
+#   SA2_KEYSTORE_PASSWORD, SA2_KEY_ALIAS, SA2_KEY_PASSWORD   the keystore's passwords and key alias
 name: SA2 Android APK (sa2-nx SDK + Android patches)
 
 on:
@@ -205,10 +210,27 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Write the release keystore (same key every build)
+        env:
+          KEYSTORE_B64: ${{ secrets.SA2_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "Sin SA2_KEYSTORE_B64: el APK se firma con la clave debug de este runner (no actualiza una instalación previa)."
+            exit 0
+          fi
+          f="$RUNNER_TEMP/sa2-release.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$f"
+          test -s "$f" || { echo "SA2_KEYSTORE_B64 no es base64 válido"; exit 1; }
+          echo "SA2_KEYSTORE=$f" >> "$GITHUB_ENV"
+          echo "Firma: la clave de SA2_KEYSTORE_B64 (la misma en cada build)."
+
       - name: Build the APK (Gradle, android/)
         env:
           SA2_VERSION_CODE: ${{ github.run_number }}
           SA2_VERSION_NAME: "1.0.0-ci${{ github.run_number }}"
+          SA2_KEYSTORE_PASSWORD: ${{ secrets.SA2_KEYSTORE_PASSWORD }}
+          SA2_KEY_ALIAS: ${{ secrets.SA2_KEY_ALIAS }}
+          SA2_KEY_PASSWORD: ${{ secrets.SA2_KEY_PASSWORD }}
         run: |
           set -o pipefail
           gradle -p android :app:assembleRelease -Psdl.java.dir="$PWD/sdk-android/sdl-java" 2>&1 | tee apk-build.log

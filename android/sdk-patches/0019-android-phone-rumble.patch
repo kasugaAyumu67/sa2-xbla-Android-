@@ -1,0 +1,28 @@
+diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
+index abdc061..68cf9fe 100644
+--- a/src/input/input_system.cpp
++++ b/src/input/input_system.cpp
+@@ -556,8 +556,23 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+   return X_ERROR_SUCCESS;
+ }
+ 
++#if defined(__ANDROID__)
++// sa2-xbla (Android): the phone's own motor. The app sets this pointer (android/game/src/sa2_android_pad.cpp);
++// SetState passes it the game's rumble, whatever pads are connected.
++#include <cstdint>
++extern "C" {
++__attribute__((visibility("default"))) void (*sa2_android_phone_rumble)(uint16_t left, uint16_t right) = nullptr;
++}
++#endif
++
+ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration) {
+   SCOPE_profile_cpu_f("hid");
++#if defined(__ANDROID__)
++  if (sa2_android_phone_rumble) {
++    const bool on = vibration && REXCVAR_GET(input_rumble);
++    sa2_android_phone_rumble(on ? vibration->left_motor_speed : 0, on ? vibration->right_motor_speed : 0);
++  }
++#endif
+   if (!assignment_) {
+     return X_ERROR_DEVICE_NOT_CONNECTED;
+   }

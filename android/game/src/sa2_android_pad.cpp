@@ -224,6 +224,49 @@ REX_HOOK_RAW(sub_8290BAB8) {
   }
 }
 
+// ---- Phone vibration ---------------------------------------------------------------------------------------------
+// The SDK calls sa2_android_phone_rumble with the game's rumble (input_system.cpp, sdk-patches 0019) on every
+// XamInputSetState. The values go to NativeBridge.onPhoneRumble (Kotlin), which drives the phone's motor.
+extern "C" __attribute__((visibility("default"))) void (*sa2_android_phone_rumble)(uint16_t left, uint16_t right);
+
+namespace {
+
+JavaVM* g_vm = nullptr;
+jclass g_bridge = nullptr;  // global reference to com.sa2.xbla.NativeBridge
+jmethodID g_on_rumble = nullptr;
+
+// Called on the game's thread (not the Java one): attaches the thread when it is not attached yet.
+void PhoneRumble(uint16_t left, uint16_t right) {
+  JavaVM* vm = g_vm;
+  if (!vm || !g_bridge || !g_on_rumble) return;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+    attached = true;
+  }
+  env->CallStaticVoidMethod(g_bridge, g_on_rumble, jint(left), jint(right));
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  if (attached) vm->DetachCurrentThread();
+}
+
+}  // namespace
+
+// Loading the library (SDLActivity and NativeBridge both do it) keeps the VM and the Kotlin callback.
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+  g_vm = vm;
+  JNIEnv* env = nullptr;
+  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+  if (jclass local = env->FindClass("com/sa2/xbla/NativeBridge")) {
+    g_bridge = static_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    g_on_rumble = env->GetStaticMethodID(g_bridge, "onPhoneRumble", "(II)V");
+  }
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  sa2_android_phone_rumble = PhoneRumble;
+  return JNI_VERSION_1_6;
+}
+
 // NativeBridge.setPad (Kotlin): buttons are XInput bits, the sticks are -32767..32767 with +Y up.
 extern "C" JNIEXPORT void JNICALL Java_com_sa2_xbla_NativeBridge_setPad(JNIEnv*, jclass, jint buttons, jint, jint,
                                                                         jint lx, jint ly) {

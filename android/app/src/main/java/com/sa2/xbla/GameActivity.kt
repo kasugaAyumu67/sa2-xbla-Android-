@@ -1,15 +1,20 @@
 package com.sa2.xbla
 
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Vibrator
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Log
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -18,6 +23,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import org.libsdl.app.SDLActivity
 import java.io.File
+import kotlin.math.abs
 
 /**
  * The game runs in SDLActivity: SDL creates the window and the Vulkan surface, and the SDK's SDL_main in libmain.so runs
@@ -81,6 +87,9 @@ class GameActivity : SDLActivity() {
         pad = TouchControls(this) { buttons, lx, ly -> NativeBridge.pad(buttons, lx, ly) }
         addContentView(pad, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
+        NativeBridge.vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        NativeBridge.vibrationEnabled = AppSettings.vibration(this)
+
         val editor = EditorPanel(this, pad).apply { visibility = View.GONE }
         val m = dp(8f).toInt()
         addContentView(
@@ -118,6 +127,41 @@ class GameActivity : SDLActivity() {
 
     /** The game folder and the save folder come from REX_APP_FOLDER (set in onCreate). The only argument is the letterbox. */
     override fun getArguments(): Array<String> = arrayOf("--present_letterbox=true")
+
+    /** A physical gamepad is in use: the touch controls go away (AppSettings.hideTouchWithGamepad), and the pad sends nothing. */
+    private fun gamepadUsed() {
+        if (!::pad.isInitialized || pad.visibility == View.GONE || !AppSettings.hideTouchWithGamepad(this)) return
+        pad.visibility = View.GONE
+        NativeBridge.pad(0, 0, 0)
+    }
+
+    /** A touch on the screen brings the touch controls back. */
+    private fun touchUsed() {
+        if (::pad.isInitialized && pad.visibility != View.VISIBLE) pad.visibility = View.VISIBLE
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && KeyEvent.isGamepadButton(event.keyCode)) gamepadUsed()
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val fromJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        if (fromJoystick && event.actionMasked == MotionEvent.ACTION_MOVE) {
+            // A stick or trigger pushed past half its travel counts; the drift near the centre does not.
+            val moved = listOf(
+                MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+                MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER,
+            ).any { abs(event.getAxisValue(it)) > 0.5f }
+            if (moved) gamepadUsed()
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) touchUsed()
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onBackPressed() {
         if (::pad.isInitialized && pad.editing) pad.editing = false else super.onBackPressed()

@@ -129,6 +129,18 @@ jobs:
           fi
           echo "Archivos generados:"; find generated -type f | wc -l
 
+      - name: Upload the generated code (codegen/generated)
+        # Kept for the next steps (the Android build, and a check on the device): download it from the run's artifacts.
+        # It is large (the whole translated game, and the stage DLL unless main_only), so it lasts 14 days.
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sa2-codegen-generated
+          path: codegen/generated
+          retention-days: 14
+          compression-level: 6
+          if-no-files-found: error
+
       - name: Upload the codegen log
         if: always()
         uses: actions/upload-artifact@v4
