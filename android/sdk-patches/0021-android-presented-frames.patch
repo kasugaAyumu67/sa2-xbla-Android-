@@ -1,0 +1,31 @@
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index 49091892..37f75baf 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -252,6 +252,13 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL FfxVkGetDeviceProcAddrCompat(VkDevice d
+ #endif  // defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+ 
+ // Generated with `xb buildshaders`.
++#if defined(__ANDROID__)
++// sa2-xbla (Android): frames presented since the start. Read by the app (android/game/src/sa2_android_pad.cpp).
++extern "C" {
++__attribute__((visibility("default"))) uint64_t sa2_android_presented_frames = 0;
++}
++#endif
++
+ namespace shaders {
+ #include "../shaders/vulkan_spirv/guest_output_bilinear_dither_ps.h"
+ #include "../shaders/vulkan_spirv/guest_output_bilinear_ps.h"
+@@ -2829,6 +2836,12 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+   }
+   PaintedSpan(kChunkClosing, profile);
+   PaintedDumpIfTouches(PaintContext::kSubmissionCount);
++#if defined(__ANDROID__)
++  // sa2-xbla (Android): one more frame on the screen (the app's FPS counter reads it, sa2_android_pad.cpp).
++  if (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR) {
++    __atomic_fetch_add(&sa2_android_presented_frames, 1, __ATOMIC_RELAXED);
++  }
++#endif
+ 
+   switch (present_result) {
+     case VK_SUCCESS:
