@@ -1,0 +1,45 @@
+diff --git a/src/graphics/pipeline/texture/cache.cpp b/src/graphics/pipeline/texture/cache.cpp
+index 827ae839..69980238 100644
+--- a/src/graphics/pipeline/texture/cache.cpp
++++ b/src/graphics/pipeline/texture/cache.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstdint>
+ #include <utility>
+ 
+@@ -910,17 +911,25 @@ void TextureCache::BindingInfoFromFetchConstant(const xenos::xe_gpu_texture_fetc
+   switch (fetch.type) {
+     case xenos::FetchConstantType::kTexture:
+       break;
+-    case xenos::FetchConstantType::kInvalidTexture:
++    case xenos::FetchConstantType::kInvalidTexture: {
+       if (REXCVAR_GET(gpu_allow_invalid_fetch_constants)) {
+         break;
+       }
+-      REXGPU_WARN(
+-          "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
+-          "has \"invalid\" type! This is incorrect behavior, but you can try "
+-          "bypassing this by launching Xenia with "
+-          "--gpu_allow_invalid_fetch_constants=true.",
+-          fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5);
++      // sa2-xbla (Android): the game binds the same empty fetch constant on almost every draw (the phone's log had 2,274
++      // of its 2,856 lines of this warning in four minutes), and formatting and writing each one stalled the game
++      // thread. The warning is logged at the 1st, 2nd, 4th, 8th... occurrence, with the count so far.
++      static std::atomic<uint32_t> invalid_fetch_count{0};
++      const uint32_t count = ++invalid_fetch_count;
++      if ((count & (count - 1)) == 0) {
++        REXGPU_WARN(
++            "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
++            "has \"invalid\" type (seen {} times; logged at 1, 2, 4, 8...)! This is incorrect behavior, but you can try "
++            "bypassing this by launching Xenia with "
++            "--gpu_allow_invalid_fetch_constants=true.",
++            fetch.dword_0, fetch.dword_1, fetch.dword_2, fetch.dword_3, fetch.dword_4, fetch.dword_5, count);
++      }
+       return;
++    }
+     default:
+       REXGPU_WARN(
+           "Texture fetch constant ({:08X} {:08X} {:08X} {:08X} {:08X} {:08X}) "
