@@ -49,7 +49,7 @@ target_include_directories(sa2_recomp PRIVATE "${SA2_GEN_DIR}")
 target_link_libraries(sa2_recomp PRIVATE rex::runtime)
 rexglue_apply_target_settings(sa2_recomp)
 
-add_library(sa2_data_dll OBJECT ${SA2_DLL_SOURCES})
+add_library(sa2_data_dll STATIC ${SA2_DLL_SOURCES})
 target_include_directories(sa2_data_dll PRIVATE "${SA2_DLL_GEN_DIR}" "${SA2_GEN_DIR}")
 target_link_libraries(sa2_data_dll PRIVATE rex::runtime)
 rexglue_apply_target_settings(sa2_data_dll)
@@ -59,12 +59,14 @@ get_filename_component(SA2_NDK_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
 find_program(SA2_LD_LLD NAMES ld.lld PATHS "${SA2_NDK_BIN}" NO_DEFAULT_PATH REQUIRED)
 find_program(SA2_OBJCOPY NAMES llvm-objcopy PATHS "${SA2_NDK_BIN}" NO_DEFAULT_PATH REQUIRED)
 
-# One object with the whole stage module. --force-group-allocation: COMDAT groups (inline functions) stay inside the
-# module, as in the Switch build. --localize-hidden makes its hidden symbols local, because both modules are generated
-# under one project name and their globals would collide with the executable's.
+# One object with the whole stage module. The module is a static library, so the link gets one file, not a list:
+# a generator-expression list of objects reaches ld.lld as one ';'-joined argument. --whole-archive keeps every
+# object of the module (its registration entry points are not referenced from libmain's code). --localize-hidden
+# makes its hidden symbols local, because both modules are generated under one project name and their globals
+# would collide with the executable's.
 set(SA2_DLL_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/renut_Data_DLL_linked.o")
 add_custom_command(OUTPUT "${SA2_DLL_OBJECT}"
-    COMMAND "${SA2_LD_LLD}" -r --force-group-allocation -o "${SA2_DLL_OBJECT}.tmp" $<TARGET_OBJECTS:sa2_data_dll>
+    COMMAND "${SA2_LD_LLD}" -r --whole-archive "$<TARGET_FILE:sa2_data_dll>" --no-whole-archive -o "${SA2_DLL_OBJECT}.tmp"
     COMMAND "${SA2_OBJCOPY}" --localize-hidden
             --redefine-sym ReXModule_Register=ReXModule_Register_renut_Data_DLL
             --redefine-sym ReXModule_GetImageInfo=ReXModule_GetImageInfo_renut_Data_DLL
