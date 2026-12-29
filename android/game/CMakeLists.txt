@@ -49,7 +49,7 @@ target_include_directories(sa2_recomp PRIVATE "${SA2_GEN_DIR}")
 target_link_libraries(sa2_recomp PRIVATE rex::runtime)
 rexglue_apply_target_settings(sa2_recomp)
 
-add_library(sa2_data_dll OBJECT ${SA2_DLL_SOURCES})
+add_library(sa2_data_dll STATIC ${SA2_DLL_SOURCES})
 target_include_directories(sa2_data_dll PRIVATE "${SA2_DLL_GEN_DIR}" "${SA2_GEN_DIR}")
 target_link_libraries(sa2_data_dll PRIVATE rex::runtime)
 rexglue_apply_target_settings(sa2_data_dll)
@@ -59,15 +59,20 @@ get_filename_component(SA2_NDK_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
 find_program(SA2_LD_LLD NAMES ld.lld PATHS "${SA2_NDK_BIN}" NO_DEFAULT_PATH REQUIRED)
 find_program(SA2_OBJCOPY NAMES llvm-objcopy PATHS "${SA2_NDK_BIN}" NO_DEFAULT_PATH REQUIRED)
 
-# One object with the whole stage module. --force-group-allocation: COMDAT groups (inline functions) stay inside the
-# module, as in the Switch build. --localize-hidden makes its hidden symbols local, because both modules are generated
-# under one project name and their globals would collide with the executable's.
+# One object with the whole stage module. The module is a static library, so the link gets one file, not a list:
+# a generator-expression list of objects reaches ld.lld as one ';'-joined argument. --whole-archive keeps every
+# object of the module. Like the Switch build (app/CMakeLists.txt), every symbol the module does not export is
+# made local: its generated helpers and entry points (__savegprlr_N, __restgprlr_N, __imp__xstart...) have the same
+# names as the executable's, and here they are global (not hidden: the Switch build relies on hidden visibility).
+# The two entry points are renamed and kept global; sa2_android_app.cpp registers them.
 set(SA2_DLL_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/renut_Data_DLL_linked.o")
 add_custom_command(OUTPUT "${SA2_DLL_OBJECT}"
-    COMMAND "${SA2_LD_LLD}" -r --force-group-allocation -o "${SA2_DLL_OBJECT}.tmp" $<TARGET_OBJECTS:sa2_data_dll>
+    COMMAND "${SA2_LD_LLD}" -r --whole-archive "$<TARGET_FILE:sa2_data_dll>" --no-whole-archive -o "${SA2_DLL_OBJECT}.tmp"
     COMMAND "${SA2_OBJCOPY}" --localize-hidden
             --redefine-sym ReXModule_Register=ReXModule_Register_renut_Data_DLL
             --redefine-sym ReXModule_GetImageInfo=ReXModule_GetImageInfo_renut_Data_DLL
+            --keep-global-symbol=ReXModule_Register_renut_Data_DLL
+            --keep-global-symbol=ReXModule_GetImageInfo_renut_Data_DLL
             "${SA2_DLL_OBJECT}.tmp" "${SA2_DLL_OBJECT}"
     DEPENDS sa2_data_dll
     COMMENT "Linking the Data_DLL module into libmain.so"
@@ -79,7 +84,11 @@ set_source_files_properties("${SA2_DLL_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE 
 # SDLActivity loads libmain.so and calls SDL_main in it (rexglue_configure_target adds the SDK's entry point).
 add_library(renut SHARED src/sa2_android_app.cpp src/sa2_android_pad.cpp src/sa2_android_install.cpp "${SA2_DLL_OBJECT}")
 set_target_properties(renut PROPERTIES OUTPUT_NAME main)
-target_include_directories(renut PRIVATE "${SA2_GEN_DIR}")
+# The generated sources include their header as "generated/renut_init.h", so the folder above SA2_GEN_DIR is searched too.
+get_filename_component(SA2_GEN_PARENT "${SA2_GEN_DIR}/.." ABSOLUTE)
+target_include_directories(renut PRIVATE "${SA2_GEN_DIR}" "${SA2_GEN_PARENT}")
+# The app registered with REX_DEFINE_APP(renut, ...) in src/sa2_android_app.cpp: the SDK entry point runs it by this name.
+target_compile_definitions(renut PRIVATE REX_APP_IDENTIFIER=\"renut\")
 target_link_libraries(renut PRIVATE sa2_recomp rex::runtime)
 rexglue_configure_target(renut GPU_PLUGINS xenos)
 target_link_libraries(renut PRIVATE log android)
