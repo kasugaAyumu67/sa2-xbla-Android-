@@ -241,3 +241,31 @@ Cada 5 segundos, el presentador escribe en `sa2.log` una línea como esta:
 
 Lo que no mide: el tiempo de los demás comandos del procesador (copias, resoluciones) queda dentro de "draws" solo si
 pasa por `IssueDraw`. Si "busy" suma bajo y el fps también, el resto está fuera de lo medido.
+
+## Rendimiento: diagnóstico de la caída (sa2_1_.log)
+
+Con el build anterior el log muestra dos fases. A 60 fps el hilo del juego ocupa unos 16 ms por frame (código del juego
+casi al 100 % de su presupuesto). En la caída, los fps bajan a 12–25 mientras el presentador está bloqueado dentro de
+`PaintAndPresent` el 60–70 % del tiempo, y el número de draws por frame sube de ~30 a 1000–1900. Eso no es el código del
+juego: el hilo de pintado espera a la GPU o al lock de la cola.
+
+Para saber qué llamada espera, la app activa `present_painted_profile` (argumento `--present_painted_profile=true`). El
+SDK escribe cada 600 frames la línea `[presenter] PaintAndPresent breakdown` con el tiempo medio y el peor caso de cada
+paso: espera al envío anterior, reset del pool, adquisición, mailbox, descriptores, pipeline, grabado, lock de la cola,
+`vkQueueSubmit`, `vkQueuePresentKHR`. Con esa línea, el cuello queda identificado por nombre.
+
+## Cómo leer el log para encontrar el cuello de botella
+
+Cada 5 segundos, `[perf]` dice el ritmo y el tiempo ocupado de cada parte. Los pasos, en orden:
+
+1. **Command processor waiting for the game**: el procesador de comandos espera sin trabajo a que el juego le mande
+   comandos. Si pasa del 50 %, el límite es el código del juego (la emulación de la CPU). Ahí están los cambios de
+   código que cuentan (menos trabajo por frame en el juego, o más rápido el código emulado).
+2. **Presenting**: el hilo de pintado está bloqueado dentro de `PaintAndPresent` (espera a la GPU o al lock de la cola).
+   Si pasa del 35 %, mira el desglose `[presenter] PaintAndPresent breakdown` (cada 600 frames): la columna con el mayor
+   tiempo medio y peor caso es la llamada que espera.
+3. **Command processor executing**: si el procesador está casi siempre ocupado y no hay presentación bloqueada, el coste
+   está en los comandos: dibujos, texturas (`textures`) y pipelines. Mira los números por frame (`Draws per frame`,
+   `invalid texture bindings per frame`) para ver qué lo dispara.
+
+El veredicto de la línea aplica esos mismos criterios, en ese orden, y solo cuando el fps está por debajo de 58.
