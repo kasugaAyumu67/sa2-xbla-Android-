@@ -267,6 +267,14 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
   return JNI_VERSION_1_6;
 }
 
+// ---- Frame counter (sdk-patches 0021) ----------------------------------------------------------------------------
+// The SDK's presenter counts the frames it puts on the screen; the app shows them as fps (GameActivity).
+extern "C" __attribute__((visibility("default"))) uint64_t sa2_android_presented_frames;
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_sa2_xbla_NativeBridge_presentedFramesNative(JNIEnv*, jclass) {
+  return jlong(__atomic_load_n(&sa2_android_presented_frames, __ATOMIC_RELAXED));
+}
+
 // NativeBridge.setPad (Kotlin): buttons are XInput bits, the sticks are -32767..32767 with +Y up.
 extern "C" JNIEXPORT void JNICALL Java_com_sa2_xbla_NativeBridge_setPad(JNIEnv*, jclass, jint buttons, jint, jint,
                                                                         jint lx, jint ly) {
