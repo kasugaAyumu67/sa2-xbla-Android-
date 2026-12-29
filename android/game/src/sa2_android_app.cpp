@@ -15,6 +15,7 @@
 #include <rex/system/static_modules.h>
 
 #include "generated/renut_init.h"  // PPCImageConfig, from the codegen (codegen/renut_manifest.toml)
+#include "sa2_android_dlc.h"
 #include "sa2_android_prepare.h"
 
 namespace rex::system {
@@ -53,7 +54,13 @@ class Sa2AndroidApp : public rex::ReXApp {
     paths.user_data_root = app / "user";
     paths.cache_root = app / "cache";
     paths.config_path = app / "sa2.toml";
+    // The DLC packages the launcher imports (sa2_android_dlc.cpp) are installed into this user data folder.
+    dlc_folder_ = app / "dlc";
+    user_data_root_ = paths.user_data_root;
   }
+
+  // The DLC packages are installed before the game module starts (the runtime is up by now).
+  void OnPostSetup() override { sa2::dlc::InstallPackages(runtime(), dlc_folder_, user_data_root_); }
 
   void OnPostInitLogging() override {
     SetDefault("gpu_plugin", "xenos");
@@ -82,6 +89,9 @@ class Sa2AndroidApp : public rex::ReXApp {
   }
 
  private:
+  std::filesystem::path dlc_folder_;      // <app folder>/dlc; empty when not started by GameActivity
+  std::filesystem::path user_data_root_;  // the runtime's user data folder
+
   // Applies only when the player has not set the value (same rule as the other ports).
   static void SetDefault(const char* name, const char* value) {
     if (rex::cvar::GetFlagInfo(name) == nullptr) return;  // not registered in this build

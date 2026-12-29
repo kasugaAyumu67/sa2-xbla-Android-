@@ -1,0 +1,184 @@
+// Sonic Adventure 2 DLC on Android: reNut's installer (sa2-nx app/src/renut_engine/dlc_install.cpp, GPL-3.0, credit
+// reNut), without the Katamari-only parts and with the folders passed in (the phone has no executable folder to look in).
+#if defined(__ANDROID__)
+
+#include "sa2_android_dlc.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include <rex/logging.h>
+#include <rex/runtime.h>
+#include <rex/system/kernel_state.h>
+#include <rex/system/xam/content_manager.h>
+
+namespace sa2::dlc {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// An Xbox 360 package's header (big-endian): the magic, then at 0x344 the content type, 0x360 the title ID and 0x411
+// the display name (UTF-16).
+constexpr size_t kHeaderBytes = 0x500;
+constexpr size_t kContentTypeOffset = 0x344;
+constexpr size_t kTitleIdOffset = 0x360;
+constexpr size_t kDisplayNameOffset = 0x411;
+constexpr size_t kDisplayNameChars = 64;
+constexpr uint32_t kContentTypeMarketplace = 2;
+
+// Where an installed package's header goes in the user data folder: the default profile's content, by title and type.
+constexpr const char kProfileFolder[] = "0000000000000000";
+constexpr const char kContentTypeFolder[] = "00000002";
+// Packages installed before, by file name and size, listed beside the packages.
+constexpr const char kInstalledList[] = "installed.txt";
+
+uint32_t LoadBe32(const uint8_t* p) {
+  return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+
+struct Package {
+  uint32_t content_type = 0;
+  uint32_t title_id = 0;
+  std::string name;  // display name (ASCII part)
+};
+
+// The package's header, or false if the file isn't an Xbox 360 package.
+bool ReadPackage(const fs::path& path, Package& out) {
+  std::ifstream f(path, std::ios::binary);
+  std::array<uint8_t, kHeaderBytes> h{};
+  if (!f.read(reinterpret_cast<char*>(h.data()), h.size())) {
+    return false;
+  }
+  const std::string magic(reinterpret_cast<const char*>(h.data()), 4);
+  if (magic != "LIVE" && magic != "PIRS" && magic != "CON ") {
+    return false;
+  }
+  out.content_type = LoadBe32(h.data() + kContentTypeOffset);
+  out.title_id = LoadBe32(h.data() + kTitleIdOffset);
+  out.name.clear();
+  for (size_t i = 0; i < kDisplayNameChars; ++i) {
+    const uint8_t* c = h.data() + kDisplayNameOffset + 2 * i;
+    const uint16_t ch = uint16_t(c[0] << 8 | c[1]);
+    if (!ch) {
+      break;
+    }
+    out.name.push_back(ch < 0x80 ? char(ch) : '?');
+  }
+  return true;
+}
+
+std::string HexTitle(uint32_t title_id) {
+  char s[9];
+  std::snprintf(s, sizeof(s), "%08X", title_id);
+  return s;
+}
+
+// The header the install writes for file_name.
+fs::path InstalledHeader(const fs::path& user_data_root, uint32_t title_id, const std::string& file_name) {
+  return user_data_root / kProfileFolder / HexTitle(title_id) / "Headers" / kContentTypeFolder /
+         (file_name + ".header");
+}
+
+std::vector<std::string> ReadInstalledList(const fs::path& list) {
+  std::vector<std::string> lines;
+  std::ifstream f(list);
+  for (std::string line; std::getline(f, line);) {
+    if (!line.empty()) {
+      lines.push_back(line);
+    }
+  }
+  return lines;
+}
+
+std::string ListEntry(const std::string& file_name, uintmax_t size) {
+  return file_name + " " + std::to_string(size);
+}
+
+}  // namespace
+
+void InstallPackages(rex::Runtime* runtime, const fs::path& dlc_folder, const fs::path& user_data_root) {
+  if (!runtime || !runtime->kernel_state() || dlc_folder.empty()) {
+    return;
+  }
+  std::error_code ec;
+  fs::create_directories(dlc_folder, ec);
+
+  std::vector<fs::path> files;
+  for (const auto& entry : fs::directory_iterator(dlc_folder, ec)) {
+    if (entry.is_regular_file(ec) && entry.path().filename() != kInstalledList) {
+      files.push_back(entry.path());
+    }
+  }
+  std::sort(files.begin(), files.end());
+  if (files.empty()) {
+    return;
+  }
+
+  const uint32_t title_id = runtime->kernel_state()->title_id();
+  const fs::path list_path = dlc_folder / kInstalledList;
+  std::vector<std::string> installed = ReadInstalledList(list_path);
+  bool list_changed = false;
+  int newly = 0, present = 0;
+
+  for (const fs::path& path : files) {
+    const std::string file_name = path.filename().string();
+    Package package;
+    if (!ReadPackage(path, package)) {
+      REXLOG_WARN("DLC: {} is not an Xbox 360 package; left alone", file_name);
+      continue;
+    }
+    if (package.title_id != title_id) {
+      REXLOG_WARN("DLC: {} ({}) is for another game (title {:08X}); left alone", file_name, package.name,
+                  package.title_id);
+      continue;
+    }
+    if (package.content_type != kContentTypeMarketplace) {
+      REXLOG_WARN("DLC: {} ({}) is not DLC (content type {:X}); left alone", file_name, package.name,
+                  package.content_type);
+      continue;
+    }
+    const uintmax_t size = fs::file_size(path, ec);
+    const std::string entry = ListEntry(file_name, size);
+    const fs::path header = InstalledHeader(user_data_root, title_id, file_name);
+    const bool listed = std::find(installed.begin(), installed.end(), entry) != installed.end();
+    const bool header_there = !user_data_root.empty() && fs::exists(header, ec);
+    if (header_there || (user_data_root.empty() && listed)) {
+      ++present;
+      continue;
+    }
+
+    REXLOG_INFO("DLC: installing {} ({})...", package.name, file_name);
+    const auto result = runtime->kernel_state()->content_manager()->InstallContent(path);
+    if (result != 0) {
+      REXLOG_ERROR("DLC: {} ({}) did not install (error {:08X})", package.name, file_name, unsigned(result));
+      continue;
+    }
+    REXLOG_INFO("DLC: {} installed", package.name);
+    ++newly;
+    if (!listed) {
+      installed.push_back(entry);
+      list_changed = true;
+    }
+  }
+
+  if (list_changed) {
+    std::ofstream f(list_path, std::ios::trunc);
+    for (const std::string& line : installed) {
+      f << line << "\n";
+    }
+  }
+  if (newly || present) {
+    REXLOG_INFO("DLC: {} package(s) installed now, {} already installed", newly, present);
+  }
+}
+
+}  // namespace sa2::dlc
+
+#endif  // __ANDROID__

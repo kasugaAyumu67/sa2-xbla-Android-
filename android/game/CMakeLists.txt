@@ -86,7 +86,8 @@ set_source_files_properties("${SA2_DLL_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE 
 # Source files: sa2_android_app.cpp (entry, module registration), sa2_android_pad.cpp (touch hook),
 # sa2_android_install.cpp (STFS package extraction for the launcher).
 # SDLActivity loads libmain.so and calls SDL_main in it (rexglue_configure_target adds the SDK's entry point).
-add_library(renut SHARED src/sa2_android_app.cpp src/sa2_android_pad.cpp src/sa2_android_install.cpp "${SA2_DLL_OBJECT}")
+add_library(renut SHARED src/sa2_android_app.cpp src/sa2_android_pad.cpp src/sa2_android_install.cpp
+    src/sa2_android_dlc.cpp "${SA2_DLL_OBJECT}")
 set_target_properties(renut PROPERTIES OUTPUT_NAME main)
 # The generated sources include their header as "generated/renut_init.h", so the folder above SA2_GEN_DIR is searched too.
 get_filename_component(SA2_GEN_PARENT "${SA2_GEN_DIR}/.." ABSOLUTE)

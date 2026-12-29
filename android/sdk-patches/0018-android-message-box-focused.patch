@@ -1,0 +1,15 @@
+diff --git a/src/kernel/xam/xam_ui.cpp b/src/kernel/xam/xam_ui.cpp
+index f963f23..7e30fbd 100644
+--- a/src/kernel/xam/xam_ui.cpp
++++ b/src/kernel/xam/xam_ui.cpp
+@@ -352,7 +352,9 @@ u32 XamShowMessageBoxUI_entry(u32 user_index, mapped_wstring title_ptr, mapped_w
+ 
+   X_RESULT result;
+   bool answer_focused = REXCVAR_GET(headless);
+-#if REX_PLATFORM_SWITCH
++// sa2-xbla (Android): the phone takes the same route as the Switch. The touch overlay of the app takes every tap, so the
++// dialog could not be answered, and the shader preparation has no button to press it with: the focused button answers.
++#if REX_PLATFORM_SWITCH || REX_PLATFORM_ANDROID
+   answer_focused = answer_focused || REXCVAR_GET(switch_message_box_focused);
+ #endif
+   if (answer_focused) {

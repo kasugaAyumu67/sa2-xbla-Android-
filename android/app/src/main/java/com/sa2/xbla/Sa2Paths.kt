@@ -11,4 +11,7 @@ object Sa2Paths {
     fun appRoot(context: Context): File = File(context.filesDir, "sa2")
 
     fun gameDir(context: Context): File = File(appRoot(context), "game")
+
+    /** The DLC packages the launcher imports; the game installs them at its next start. */
+    fun dlcDir(context: Context): File = File(appRoot(context), "dlc")
 }

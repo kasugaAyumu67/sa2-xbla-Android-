@@ -24,6 +24,9 @@ import java.io.IOException
  *   - the Xbox LIVE package itself (a file with no extension, magic "LIVE")
  * A raw Xbox LIVE (STFS) package is also accepted: the SDK's own reader extracts it (native code). The files are
  * checked (size and SHA-1 of default.xex, the XEX2 header of Data_DLL.xex) before they replace the installed game.
+ *
+ * DLC packages are imported the same way (DlcPackages) into the DLC folder; the game installs them at its next start.
+ * Jugar prepares the shaders first when they are not prepared yet, then starts the game.
  */
 class LauncherActivity : ComponentActivity() {
     companion object {
@@ -37,6 +40,10 @@ class LauncherActivity : ComponentActivity() {
     private lateinit var zipButton: Button
     private lateinit var folderButton: Button
     private lateinit var prepareButton: Button
+    private lateinit var dlcButton: Button
+
+    // Jugar was pressed before the shaders were prepared: the game starts when the preparation has finished.
+    private var pendingPlay = false
 
     // The game's preparation run: the game returns RESULT_OK when it has written its end mark.
     private val prepareLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -48,6 +55,9 @@ class LauncherActivity : ComponentActivity() {
     }
     private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) installFolder(uri)
+    }
+    private val pickDlc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) installDlc(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,7 +87,7 @@ class LauncherActivity : ComponentActivity() {
         }
         playButton = Button(this).apply {
             text = "Jugar"
-            setOnClickListener { startActivity(Intent(this@LauncherActivity, GameActivity::class.java)) }
+            setOnClickListener { onPlay() }
         }
         zipButton = Button(this).apply {
             text = "Elegir ZIP del paquete extraído"
@@ -95,6 +105,11 @@ class LauncherActivity : ComponentActivity() {
             isAllCaps = false
             setOnClickListener { startPrepare() }
         }
+        dlcButton = Button(this).apply {
+            text = "Importar paquete de DLC"
+            isAllCaps = false
+            setOnClickListener { pickDlc.launch(arrayOf("*/*")) }
+        }
 
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -107,6 +122,7 @@ class LauncherActivity : ComponentActivity() {
             addView(zipButton, lp(pad(8f)))
             addView(folderButton, lp(pad(8f)))
             addView(prepareButton, lp(pad(8f)))
+            addView(dlcButton, lp(pad(8f)))
         }
     }
 
@@ -117,13 +133,29 @@ class LauncherActivity : ComponentActivity() {
     private fun refresh() {
         val installed = GameImporter.isInstalled(Sa2Paths.gameDir(this))
         val prepared = installed && Sa2Prepare.isPrepared(this)
-        playButton.isEnabled = prepared
+        playButton.isEnabled = installed
         prepareButton.isEnabled = installed && !prepared
+        dlcButton.isEnabled = installed
         status.text = when {
             !installed -> "Elige el paquete del juego: un ZIP o una carpeta con los archivos extraídos."
-            !prepared -> "Juego instalado. Falta preparar los shaders en este teléfono (una sola vez)."
+            !prepared -> "Juego instalado. Al pulsar Jugar se preparan los shaders en este teléfono (una sola vez)."
             else -> "Listo para jugar. Elige otro paquete para reemplazar el juego."
         }
+    }
+
+    /** Jugar: the shaders are prepared first when they are not yet, then the game starts as usual. */
+    private fun onPlay() {
+        if (!GameImporter.isInstalled(Sa2Paths.gameDir(this))) return
+        if (Sa2Prepare.isPrepared(this)) {
+            startGame()
+        } else {
+            pendingPlay = true
+            startPrepare()
+        }
+    }
+
+    private fun startGame() {
+        startActivity(Intent(this, GameActivity::class.java))
     }
 
     /** Runs the game once with the route that makes the shaders (Sa2Prepare). Play stays off until it is done. */
@@ -137,13 +169,19 @@ class LauncherActivity : ComponentActivity() {
     }
 
     private fun onPrepareResult() {
+        val play = pendingPlay
+        pendingPlay = false
         if (Sa2Prepare.finishedOk(this)) {
             Sa2Prepare.markPrepared(this)
             refresh()
-            status.text = "Shaders preparados. Pulsa Jugar."
+            if (play) {
+                startGame()
+            } else {
+                status.text = "Shaders preparados. Pulsa Jugar."
+            }
         } else {
             refresh()
-            status.text = "La preparación no terminó. Pulsa Preparar shaders para volver a intentarlo."
+            status.text = "La preparación no terminó. Pulsa Jugar para volver a intentarlo."
         }
     }
 
@@ -153,7 +191,8 @@ class LauncherActivity : ComponentActivity() {
         progress.progress = 0
         zipButton.isEnabled = !busy
         folderButton.isEnabled = !busy
-        playButton.isEnabled = !busy && GameImporter.isInstalled(Sa2Paths.gameDir(this)) && Sa2Prepare.isPrepared(this)
+        dlcButton.isEnabled = !busy && GameImporter.isInstalled(Sa2Paths.gameDir(this))
+        playButton.isEnabled = !busy && GameImporter.isInstalled(Sa2Paths.gameDir(this))
     }
 
     private fun fail(message: String) {
@@ -222,6 +261,46 @@ class LauncherActivity : ComponentActivity() {
                 pkg.delete()
             }
         }.start()
+    }
+
+    /**
+     * A DLC package: copied to the cache folder, checked (Xbox LIVE header, Sonic Adventure 2's title, marketplace content),
+     * then copied into the DLC folder. The game installs it at its next start.
+     */
+    private fun installDlc(uri: Uri) {
+        val size = sizeOf(uri)
+        val name = displayNameOf(uri)
+        setBusy(true, "Copiando el DLC…")
+        Thread {
+            val tmp = File(cacheDir, "dlc-import.pkg")
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    tmp.outputStream().use { out -> copyWithProgress(input, out, size) }
+                } ?: throw IOException("No se pudo abrir el paquete de DLC")
+                val header = DlcPackages.readHeader(tmp)
+                DlcPackages.check(header)
+                val dir = Sa2Paths.dlcDir(this).apply { mkdirs() }
+                val target = File(dir, DlcPackages.fileNameFor(name))
+                tmp.copyTo(target, overwrite = true)
+                runOnUiThread {
+                    setBusy(false, "DLC \"${header.name.ifEmpty { target.name }}\" importado. Se instala al iniciar el juego.")
+                }
+            } catch (e: Exception) {
+                runOnUiThread { fail(e.message ?: "No se pudo importar el DLC") }
+            } finally {
+                tmp.delete()
+            }
+        }.start()
+    }
+
+    private fun displayNameOf(uri: Uri): String? {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (i >= 0 && !c.isNull(i)) return c.getString(i)
+            }
+        }
+        return null
     }
 
     private fun copyWithProgress(input: java.io.InputStream, out: java.io.OutputStream, total: Long) {
