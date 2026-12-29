@@ -1,0 +1,25 @@
+diff --git a/src/ui/windowed_app_main_sdl.cpp b/src/ui/windowed_app_main_sdl.cpp
+index 49423d4..8223dab 100644
+--- a/src/ui/windowed_app_main_sdl.cpp
++++ b/src/ui/windowed_app_main_sdl.cpp
+@@ -55,7 +55,20 @@ int RunWindowedApp(int argc, char** argv) {
+     }
+ #endif
+ 
++#if XE_UI_WINDOWED_APPS_IN_LIBRARY
++    // Android: several apps can live in one library. This entry point runs the app registered under the name given by
++    // the target (REX_APP_IDENTIFIER, a string literal), because the apps are not separate executables.
++#ifndef REX_APP_IDENTIFIER
++#error "REX_APP_IDENTIFIER must name the app registered with REX_DEFINE_APP (a string literal)."
++#endif
++    const auto app_creator = rex::ui::WindowedApp::GetCreator(REX_APP_IDENTIFIER);
++    if (!app_creator) {
++      return EXIT_FAILURE;
++    }
++    std::unique_ptr<rex::ui::WindowedApp> app = app_creator(app_context);
++#else
+     std::unique_ptr<rex::ui::WindowedApp> app = rex::ui::GetWindowedAppCreator()(app_context);
++#endif
+ 
+     // Match remaining positional args to the app's expected options.
+     const auto& option_names = app->GetPositionalOptions();
