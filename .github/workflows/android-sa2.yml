@@ -190,6 +190,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Remove the SDL3 project's unused Gradle wrapper jar
+        run: |
+          # The APK is built with the Gradle that setup-gradle installs (gradle -p android), and the SDK's Java side comes
+          # from the SDL3 install. The wrapper jar that the SDL3 Android project ships is never run, but setup-gradle
+          # validates every wrapper jar in the checkout and rejects this one (its checksum is not in the Gradle list).
+          rm -f sa2-nx/sdk/thirdparty/sdl3/android-project/gradle/wrapper/gradle-wrapper.jar
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
