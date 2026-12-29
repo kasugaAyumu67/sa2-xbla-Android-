@@ -64,16 +64,20 @@ find_program(SA2_OBJCOPY NAMES llvm-objcopy PATHS "${SA2_NDK_BIN}" NO_DEFAULT_PA
 # object of the module. Like the Switch build (app/CMakeLists.txt), every symbol the module does not export is
 # made local: its generated helpers and entry points (__savegprlr_N, __restgprlr_N, __imp__xstart...) have the same
 # names as the executable's, and here they are global (not hidden: the Switch build relies on hidden visibility).
-# The two entry points are renamed and kept global; sa2_android_app.cpp registers them.
+# The two entry points keep global binding under their original names, and only then are they renamed (two
+# objcopy steps: the order in which one objcopy applies keep and rename is not something this relies on).
+# sa2_android_app.cpp registers them under the renamed names.
 set(SA2_DLL_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/renut_Data_DLL_linked.o")
 add_custom_command(OUTPUT "${SA2_DLL_OBJECT}"
     COMMAND "${SA2_LD_LLD}" -r --whole-archive "$<TARGET_FILE:sa2_data_dll>" --no-whole-archive -o "${SA2_DLL_OBJECT}.tmp"
     COMMAND "${SA2_OBJCOPY}" --localize-hidden
+            --keep-global-symbol=ReXModule_Register
+            --keep-global-symbol=ReXModule_GetImageInfo
+            "${SA2_DLL_OBJECT}.tmp" "${SA2_DLL_OBJECT}.tmp2"
+    COMMAND "${SA2_OBJCOPY}"
             --redefine-sym ReXModule_Register=ReXModule_Register_renut_Data_DLL
             --redefine-sym ReXModule_GetImageInfo=ReXModule_GetImageInfo_renut_Data_DLL
-            --keep-global-symbol=ReXModule_Register_renut_Data_DLL
-            --keep-global-symbol=ReXModule_GetImageInfo_renut_Data_DLL
-            "${SA2_DLL_OBJECT}.tmp" "${SA2_DLL_OBJECT}"
+            "${SA2_DLL_OBJECT}.tmp2" "${SA2_DLL_OBJECT}"
     DEPENDS sa2_data_dll
     COMMENT "Linking the Data_DLL module into libmain.so"
     VERBATIM)
