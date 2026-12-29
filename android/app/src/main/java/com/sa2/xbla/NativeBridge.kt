@@ -30,11 +30,12 @@ object NativeBridge {
     private var rumbleMax = 0
     private var rumbleFailures = 0L
     private var rumbleSummaryAt = 0L
+    private var firstPulseLogged = false
 
     /**
      * Called by libmain.so (android/game/src/sa2_android_pad.cpp) with the game's motors, 0..65535 each, on every rumble
-     * call of the game. The game sends its rumble again every frame, so each call is a short pulse.
-     * Called from the game thread only.
+     * call of the game. The game calls when a motor changes (on, off, or another strength), so the phone's motor is
+     * switched with it. Called from the game thread only.
      */
     @JvmStatic fun onPhoneRumble(left: Int, right: Int) {
         val strength = maxOf(left, right)
@@ -42,7 +43,10 @@ object NativeBridge {
         if (strength > 0) {
             rumbleOn++
             if (strength > rumbleMax) rumbleMax = strength
-            if (rumbleOn == 1L) Log.i("SA2", "vibración: primer pulso del juego (motor $strength de 65535)")
+            if (!firstPulseLogged) {
+                firstPulseLogged = true
+                Log.i("SA2", "vibración: primer pulso del juego (motor $strength de 65535)")
+            }
         }
         val now = SystemClock.elapsedRealtime()
         if (rumbleSummaryAt == 0L) rumbleSummaryAt = now
@@ -54,20 +58,31 @@ object NativeBridge {
         }
 
         val v = vibrator ?: return
+        val amplitude = if (!vibrationEnabled || strength <= 0) 0 else (strength * 255 / 65535).coerceIn(1, 255)
+        if (amplitude == motorAmplitude) return  // the motor keeps its state: nothing to send
+        val was = motorAmplitude
+        motorAmplitude = amplitude
         try {
-            if (!vibrationEnabled || strength <= 0) {
+            if (amplitude == 0) {
                 v.cancel()
-                return
+                Log.i("SA2", "vibración: motor apagado tras ${now - motorSince} ms")
+            } else {
+                // The game sends its rumble when the motor changes, not every frame: the wave repeats (repeat index 0)
+                // until the game turns the motor off, and cancel() above stops it.
+                v.vibrate(VibrationEffect.createWaveform(longArrayOf(1000L), intArrayOf(amplitude), 0))
+                if (was == 0) {
+                    motorSince = now
+                    Log.i("SA2", "vibración: motor encendido, intensidad $amplitude de 255")
+                }
             }
-            val amplitude = (strength * 255 / 65535).coerceIn(1, 255)
-            v.vibrate(VibrationEffect.createOneShot(PULSE_MS, amplitude))
         } catch (e: Exception) {
             rumbleFailures++
-            if (rumbleFailures == 1L) Log.e("SA2", "vibración: el teléfono rechazó el pulso", e)
+            if (rumbleFailures == 1L) Log.e("SA2", "vibración: el teléfono rechazó la vibración", e)
         }
     }
 
-    private const val PULSE_MS = 60L
+    private var motorAmplitude = 0
+    private var motorSince = 0L
 
     /** Frames the game has put on the screen since it started (0 without the library). */
     fun presentedFrames(): Long = if (loaded) presentedFramesNative() else 0L
