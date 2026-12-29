@@ -200,3 +200,14 @@ Los ajustes ya no están en el panel de edición, sino en el launcher (que ahora
   launcher lo muestra como "Última sesión".
 
 El contador se muestrea cada medio segundo, también cuando está oculto, para que el resumen siempre exista.
+
+## Vibración: diagnóstico
+
+Sin el permiso `android.permission.VIBRATE` el teléfono no vibra y el error se perdía. Ya está en el manifest. Para
+comprobar que llega cada pulso, busca en el log del juego (`sa2.log`) y en logcat (etiqueta `SA2`):
+
+- `[sa2] phone rumble, 5 s: N calls from the game, M with a motor on, strongest X of 65535`: lo que manda el juego.
+  Si N es 0, el juego no llama a `XamInputSetState` y el problema está antes del teléfono.
+- `vibración, 5 s: ... fallos del teléfono K`: lo que el teléfono hizo con esas llamadas. K > 0 es un error de Android
+  (el texto del error sale en logcat).
+- La línea del arranque: ajuste, vibrador, motor, control de amplitud y permiso.
