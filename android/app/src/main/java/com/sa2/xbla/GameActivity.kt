@@ -150,18 +150,26 @@ class GameActivity : SDLActivity() {
             }
         )
         if (prepareMode) {
+            // Shader preparation (Sa2Prepare): the game runs underneath, but the player does not see it and cannot
+            // touch it. An opaque cover takes the whole screen and eats every touch until prepare.done appears; only
+            // then the player gets the game. The game never shows a frame of play during the preparation.
             val label = TextView(this).apply {
                 setTextColor(Color.WHITE)
-                setBackgroundColor(Color.argb(170, 0, 0, 0))
-                textSize = 14f
-                setPadding(dp(10f).toInt(), dp(6f).toInt(), dp(10f).toInt(), dp(6f).toInt())
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setPadding(dp(24f).toInt(), dp(16f).toInt(), dp(24f).toInt(), dp(16f).toInt())
                 text = "Preparando shaders en el teléfono…"
             }
+            val cover = FrameLayout(this).apply {
+                setBackgroundColor(Color.BLACK)
+                isClickable = true
+                isFocusable = true
+                addView(label, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            }
             progressText = label
-            addContentView(label, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = dp(12f).toInt()
-            })
+            addContentView(cover, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT))
             handler.postDelayed(pollPrepare, 500)
         }
         pad.onEditingChanged = { on ->
