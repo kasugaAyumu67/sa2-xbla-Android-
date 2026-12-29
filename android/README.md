@@ -17,6 +17,7 @@ Port de sa2-nx (ReXGlue, SDK con parches de Android) a Android arm64. Lo hace el
 | 5b | Preparación de shaders en el teléfono (primer arranque tras instalar) | `Sa2Prepare.kt`, `sa2_android_prepare.h`, `sa2_android_pad.cpp`, `sa2_android_app.cpp` | Hecho; sin compilar ni probar |
 | SDK 16 | Caché de pipelines del driver (`VkPipelineCache`) persistida | `android/sdk-patches/0016-*.patch` | Hecho: aplica tras el 0015; sin compilar. Tres funciones añadidas a `device_1_0.inc` |
 | SDK 25 | ADPF: sesión de Performance Hint (hilo de juego, de pintado y frames a 60 fps), cargada en tiempo de ejecución desde libandroid.so | `android/sdk-patches/0025-*.patch`, `src/ui/sa2_android_perf_hint.h` | Hecho: aplica tras el 0024 (25/25 sobre el SDK de nx); sin compilar ni probar en el teléfono |
+| SDK 26 | Caché del driver: guardado periódico en un hilo propio (cada 10 s tras pipelines nuevos) y motivo de cada carga y cada fallo en el log | `android/sdk-patches/0026-*.patch` | Hecho: aplica tras el 0025 (26/26 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 
 ### Paso 2 y 3: el módulo de datos
 
@@ -100,6 +101,23 @@ Límites que conviene saber:
 - Las duraciones son las de un PC y un emulador. Un teléfono más lento tarda más, no se salta nada.
 - Hace falta comprobar que el SDK escribe el `.xsh` y el driver escribe `driver.vkpc` antes de que el proceso muera.
 
+## Diagnóstico con el log
+
+Qué buscar en `logcat` o en `files/sa2/logs` después de cada prueba (las líneas las escribe el SDK):
+
+- `driver pipeline cache ... (N bytes from the file: <motivo>)`: al arrancar. El motivo dice por qué la caché del
+  driver se usa o no (`no file yet`, `bad magic`, `made by another driver version`, `hash mismatch`, `file truncated`, `loaded`).
+- `driver pipeline cache saved (periodic|shutdown): N bytes, M pipelines made this run, X ms`: cada guardado.
+- `driver pipeline cache not saved (<motivo>)`: cada fallo de guardado, con el paso que falló y el error del sistema.
+- `Creating graphics pipeline state`: un pipeline creado en el driver. Después de la preparación, en la partida,
+  debería aparecer casi nunca. Cada línea es un posible tirón.
+- `[perf] 5 s: X fps ... Bottleneck: ...`: fps y el cuello de botella de cada ventana de 5 s.
+- `Created ... swapchain ... presentation mode`: modo de presentación elegido (MAILBOX, FIFO, ...).
+- `invalid texture bindings per frame`: texturas que no se enlazaron; un valor alto indica fallos de caché de texturas.
+
+La preparación de shaders (cubierta opaca en `GameActivity`) no cambia estas líneas: el SDK sigue escribiéndolas
+mientras la cubierta está puesta. Sirven para medir cuántos pipelines faltan después de preparar.
+
 ## Lo que falta o no está comprobado
 
 1. **Cobertura del calentamiento (pendiente de medir).** El calentamiento existe (paso 5b), pero cubre una ruta de
@@ -110,7 +128,9 @@ Límites que conviene saber:
    nuevo, a cambio de unos fotogramas con artefactos. Con `false` el mismo pipeline provoca un tirón. La cobertura
    de la pasada no será total: una zona que nadie recorrió seguirá teniendo su primer uso con tirón o artefactos.
    Esta es la parte que decide si la experiencia cumple «sin tirones».
-2. **Guardado del driver solo al apagar.** El parche 0016 guarda al salir del juego (o al reiniciar la caché). Si
+2. **Guardado del driver (resuelto en el parche 0026, pendiente de comprobar).** El guardado ya no depende de
+   apagar: un hilo guarda cada 10 s tras pipelines nuevos. Comprobar en el log que aparecen `driver pipeline cache saved`
+   y que el siguiente arranque dice `loaded`. El texto original era: guardado solo al apagar. El parche 0016 guarda al salir del juego (o al reiniciar la caché). Si
    el proceso muere (Android lo mata con frecuencia), esa sesión se pierde. Mejora: guardar también al pasar a
    segundo plano, pero hay que hacerlo fuera del hilo del juego, o se nota como tirón.
 3. **Layout por personaje.** El usuario elige el diseño en el editor. La app no lee qué personaje está activo.
