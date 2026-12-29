@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.Vibrator
 import android.system.ErrnoException
 import android.system.Os
@@ -23,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import org.libsdl.app.SDLActivity
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -37,6 +39,32 @@ class GameActivity : SDLActivity() {
     private val prepareMode: Boolean by lazy { intent?.getBooleanExtra(EXTRA_PREPARE, false) == true }
     private val handler = Handler(Looper.getMainLooper())
     private var progressText: TextView? = null
+
+    // Frame counter: the game's presented frames, sampled every half second (the on-screen counter and the session summary).
+    private var fpsText: TextView? = null
+    private var sampleFrames = -1L
+    private var sampleTime = 0L
+    private var firstFrames = -1L
+    private var firstTime = 0L
+    private var worstFps = Float.MAX_VALUE
+    private val sampleFps = object : Runnable {
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            val frames = NativeBridge.presentedFrames()
+            if (sampleFrames >= 0 && frames > sampleFrames) {
+                val fps = (frames - sampleFrames) * 1000f / (now - sampleTime).coerceAtLeast(1L)
+                if (firstFrames < 0) {
+                    firstFrames = sampleFrames
+                    firstTime = sampleTime
+                }
+                if (fps < worstFps) worstFps = fps
+                fpsText?.text = String.format(Locale.US, "%.1f fps · %.1f ms", fps, 1000f / fps.coerceAtLeast(0.1f))
+            }
+            sampleFrames = frames
+            sampleTime = now
+            handler.postDelayed(this, 500)
+        }
+    }
 
     companion object {
         const val EXTRA_PREPARE = "prepare"
@@ -90,6 +118,24 @@ class GameActivity : SDLActivity() {
         NativeBridge.vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         NativeBridge.vibrationEnabled = AppSettings.vibration(this)
 
+        if (!prepareMode) {
+            val pad8 = dp(8f).toInt()
+            fpsText = TextView(this).apply {
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.argb(150, 0, 0, 0))
+                textSize = 13f
+                setPadding(pad8, dp(4f).toInt(), pad8, dp(4f).toInt())
+                text = "— fps"
+                visibility = if (AppSettings.showFps(this@GameActivity)) View.VISIBLE else View.GONE
+            }
+            addContentView(fpsText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = pad8
+                rightMargin = pad8
+            })
+            handler.post(sampleFps)
+        }
+
         val editor = EditorPanel(this, pad).apply { visibility = View.GONE }
         val m = dp(8f).toInt()
         addContentView(
@@ -126,7 +172,16 @@ class GameActivity : SDLActivity() {
     override fun getLibraries(): Array<String> = arrayOf("c++_shared", "SDL3", "rexruntime", "main")
 
     /** The game folder and the save folder come from REX_APP_FOLDER (set in onCreate). The only argument is the letterbox. */
-    override fun getArguments(): Array<String> = arrayOf("--present_letterbox=true")
+    override fun getArguments(): Array<String> {
+        // Vsync on: FIFO (the presentation waits for the refresh; the Vulkan presenter's MAILBOX and IMMEDIATE are off).
+        // Off: the presenter takes IMMEDIATE or MAILBOX, which do not wait. Read once, when the swapchain is made.
+        val unsynced = !AppSettings.vsync(this)
+        return arrayOf(
+            "--present_letterbox=true",
+            "--vulkan_allow_present_mode_immediate=$unsynced",
+            "--vulkan_allow_present_mode_mailbox=$unsynced",
+        )
+    }
 
     /** A physical gamepad is in use: the touch controls go away (AppSettings.hideTouchWithGamepad), and the pad sends nothing. */
     private fun gamepadUsed() {
@@ -161,6 +216,20 @@ class GameActivity : SDLActivity() {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) touchUsed()
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(sampleFps)
+        if (!prepareMode && firstTime != 0L && sampleFrames > firstFrames) {
+            val seconds = (sampleTime - firstTime).coerceAtLeast(1L) / 1000f
+            val frames = sampleFrames - firstFrames
+            AppSettings.saveSession(this, AppSettings.SessionStats(
+                avgFps = frames / seconds,
+                worstFps = if (worstFps == Float.MAX_VALUE) 0f else worstFps,
+                frames = frames,
+            ))
+        }
+        super.onStop()
     }
 
     override fun onBackPressed() {

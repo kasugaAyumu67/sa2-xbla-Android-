@@ -15,8 +15,6 @@ import android.widget.TextView
 class EditorPanel(context: Context, private val pad: TouchControls) : LinearLayout(context) {
 
     private val profileButton = button("")
-    private val vibrationButton = button("")
-    private val gamepadButton = button("")
     private val selectedText = TextView(context).apply { setTextColor(Color.WHITE); textSize = 14f }
 
     init {
@@ -52,24 +50,6 @@ class EditorPanel(context: Context, private val pad: TouchControls) : LinearLayo
             button("Restablecer") { pad.resetLayout(); refresh() },
             button("Listo") { pad.editing = false },
         ))
-        addView(row(
-            vibrationButton.apply {
-                setOnClickListener {
-                    val on = !AppSettings.vibration(context)
-                    AppSettings.setVibration(context, on)
-                    NativeBridge.vibrationEnabled = on
-                    refresh()
-                }
-            },
-            gamepadButton.apply {
-                setOnClickListener {
-                    val on = !AppSettings.hideTouchWithGamepad(context)
-                    AppSettings.setHideTouchWithGamepad(context, on)
-                    if (!on) pad.visibility = View.VISIBLE  // the touch controls stay when the setting is off
-                    refresh()
-                }
-            },
-        ))
         refresh()
     }
 
@@ -77,11 +57,7 @@ class EditorPanel(context: Context, private val pad: TouchControls) : LinearLayo
     fun refresh() {
         profileButton.text = "Diseño: " + PadProfiles.label(pad.profile)
         selectedText.text = pad.selected?.let { "Seleccionado: ${it.id}" } ?: "Toca un control para elegirlo"
-        vibrationButton.text = "Vibración: " + siNo(AppSettings.vibration(context))
-        gamepadButton.text = "Ocultar táctil con mando: " + siNo(AppSettings.hideTouchWithGamepad(context))
     }
-
-    private fun siNo(on: Boolean) = if (on) "sí" else "no"
 
     private fun row(vararg buttons: View): LinearLayout = LinearLayout(context).apply {
         orientation = HORIZONTAL
