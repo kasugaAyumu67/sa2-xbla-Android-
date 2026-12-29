@@ -129,7 +129,7 @@ index 4b89b4a5..022da094 100644
        creation_arguments.pipeline->second.pipeline.load(std::memory_order_acquire);
    bool is_placeholder =
 diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
-index 5df75c84..7a462867 100644
+index 5df75c84..d67ebdb9 100644
 --- a/src/ui/vulkan/vulkan_presenter.cpp
 +++ b/src/ui/vulkan/vulkan_presenter.cpp
 @@ -259,7 +259,22 @@ __attribute__((visibility("default"))) uint64_t sa2_android_presented_frames = 0
@@ -165,7 +165,7 @@ index 5df75c84..7a462867 100644
    // First mark of the fine-grained breakdown. With the switch off this is just a bool.
    uint64_t profile = PaintedNow();
  
-@@ -2840,30 +2858,53 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+@@ -2840,30 +2858,57 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
    PaintedSpan(kChunkClosing, profile);
    PaintedDumpIfTouches(PaintContext::kSubmissionCount);
  #if defined(__ANDROID__)
@@ -216,6 +216,10 @@ index 5df75c84..7a462867 100644
 +        const char* bottleneck;
 +        if (fps >= 58.0) {
 +          bottleneck = "none (60 fps held)";
++        } else if (present >= 35.0) {
++          // The painting thread is blocked inside PaintAndPresent (the GPU finishing, or the queue lock shared with the
++          // command processor). The [presenter] breakdown lines say which call. Not the game's code.
++          bottleneck = "presenter blocked in PaintAndPresent (GPU or queue lock; see the [presenter] breakdown)";
 +        } else if (command >= game) {
 +          bottleneck = "command processor (draws, textures, pipelines)";
 +        } else {
