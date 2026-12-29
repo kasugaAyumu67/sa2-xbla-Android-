@@ -1,0 +1,3 @@
+# The SDK patches keep their CRLF line endings (the sa2-nx files they change are CRLF). git must not convert them
+# (autocrlf or an upload that normalises line endings makes git apply fail: "patch failed", android-sa2.yml step 6).
+android/sdk-patches/*.patch -text
