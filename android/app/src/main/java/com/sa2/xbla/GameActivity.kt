@@ -183,6 +183,9 @@ class GameActivity : SDLActivity() {
             "--present_letterbox=true",
             "--vulkan_allow_present_mode_immediate=$unsynced",
             "--vulkan_allow_present_mode_mailbox=$unsynced",
+            // The painting thread's breakdown, every 600 frames in sa2.log ([presenter] PaintAndPresent breakdown). Off on
+            // Android by default; a few clock reads per frame. Read at start-up.
+            "--present_painted_profile=true",
         )
     }
 
