@@ -1,0 +1,180 @@
+diff --git a/src/system/xthread.cpp b/src/system/xthread.cpp
+index 52a26fc5..8f8c7035 100644
+--- a/src/system/xthread.cpp
++++ b/src/system/xthread.cpp
+@@ -12,6 +12,9 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <cstring>
++#if defined(__ANDROID__)
++#include "../ui/sa2_android_perf_hint.h"  // sa2-xbla: ADPF for the guest main thread
++#endif
+ 
+ #include <fmt/format.h>
+ 
+@@ -557,6 +560,9 @@ X_STATUS XThread::Create() {
+     // Execute user code.
+     current_xthread_tls_ = this;
+     running_ = true;
++#if defined(__ANDROID__)
++    if (guest_thread_ && main_thread_) sa2_android_perf::AddThread(sa2_android_perf::CurrentTid());
++#endif
+     Execute();
+     running_ = false;
+     current_xthread_tls_ = nullptr;
+diff --git a/src/ui/presenter.cpp b/src/ui/presenter.cpp
+index 77f3b81d..e087c5df 100644
+--- a/src/ui/presenter.cpp
++++ b/src/ui/presenter.cpp
+@@ -21,6 +21,9 @@
+ #include <rex/thread.h>
+ #include <rex/ui/presenter.h>
+ #include <rex/ui/window.h>
++#if defined(__ANDROID__)
++#include "sa2_android_perf_hint.h"  // sa2-xbla: ADPF for the paint thread
++#endif
+ 
+ #if defined(REX_HAS_FIDELITYFX_RUNTIME) && REX_HAS_FIDELITYFX_RUNTIME
+ #include <ffx_api/ffx_api.h>
+@@ -1885,6 +1888,9 @@ void Presenter::PaintFromPaintThread() {
+ }
+ 
+ void Presenter::PaintThreadMain() {
++#if defined(__ANDROID__)
++  sa2_android_perf::AddThread(sa2_android_perf::CurrentTid());  // sa2-xbla: the paint thread in the ADPF session
++#endif
+ #if REX_PLATFORM_SWITCH
+   const int32_t priority = REXCVAR_GET(present_thread_priority);
+   if (priority >= 0x1C && priority <= 0x3B) {
+diff --git a/src/ui/sa2_android_perf_hint.h b/src/ui/sa2_android_perf_hint.h
+new file mode 100644
+index 00000000..2dce7c51
+--- /dev/null
++++ b/src/ui/sa2_android_perf_hint.h
+@@ -0,0 +1,98 @@
++// sa2-xbla (Android): Android Performance Hint (ADPF) for the guest game thread and the presentation thread.
++//
++// The phone keeps the game's cores at low clocks unless the system knows the app is working hard on a frame (log: the
++// game code is the bottleneck, 49% of the frame). This tells the system how long each frame took against a 60 fps
++// target, so it raises the clocks of the threads that do the work, as Liberty Recomp and New Marais Recomp do.
++//
++// The API is loaded from libandroid.so at run time: the build keeps its minimum API (29), and on Android 12 or older
++// (no performance hints) every call does nothing.
++#pragma once
++
++#if defined(__ANDROID__)
++
++#include <dlfcn.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++#include <cstddef>
++#include <cstdint>
++#include <mutex>
++#include <vector>
++
++namespace sa2_android_perf {
++
++// 60 fps: 16.67 ms per frame.
++inline constexpr int64_t kTargetNs = 16666667;
++
++struct Api {
++  void* (*get_manager)() = nullptr;
++  void* (*create_session)(void* manager, const int32_t* tids, size_t count, int64_t target_ns) = nullptr;
++  void (*report)(void* session, int64_t actual_ns) = nullptr;
++  void (*close)(void* session) = nullptr;
++  bool ok = false;
++};
++
++inline Api& GetApi() {
++  static Api api = [] {
++    Api a{};
++    void* lib = dlopen("libandroid.so", RTLD_NOW);
++    if (!lib) return a;
++    a.get_manager = reinterpret_cast<decltype(a.get_manager)>(dlsym(lib, "APerformanceHint_getManager"));
++    a.create_session = reinterpret_cast<decltype(a.create_session)>(dlsym(lib, "APerformanceHint_createSession"));
++    a.report = reinterpret_cast<decltype(a.report)>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
++    a.close = reinterpret_cast<decltype(a.close)>(dlsym(lib, "APerformanceHint_closeSession"));
++    a.ok = a.get_manager && a.create_session && a.report && a.close;
++    return a;
++  }();
++  return api;
++}
++
++struct State {
++  std::mutex mutex;
++  std::vector<int32_t> tids;
++  void* session = nullptr;
++};
++
++inline State& GetState() {
++  static State state;
++  return state;
++}
++
++inline int32_t CurrentTid() { return static_cast<int32_t>(::syscall(SYS_gettid)); }
++
++// Adds a thread to the session. The session's thread list is fixed when it is created, so a new thread closes the
++// session; the next frame creates it again with the new list.
++inline void AddThread(int32_t tid) {
++  Api& api = GetApi();
++  if (!api.ok || tid <= 0) return;
++  State& s = GetState();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  for (int32_t t : s.tids) {
++    if (t == tid) return;
++  }
++  s.tids.push_back(tid);
++  if (s.session) {
++    api.close(s.session);
++    s.session = nullptr;
++  }
++}
++
++// Called once per presented frame with the time since the previous presented frame.
++inline void ReportFrame(int64_t frame_ns) {
++  Api& api = GetApi();
++  if (!api.ok || frame_ns <= 0 || frame_ns > 1000000000) return;  // ignore pauses and loading screens (> 1 s)
++  State& s = GetState();
++  std::lock_guard<std::mutex> lock(s.mutex);
++  if (!s.session) {
++    if (s.tids.empty()) return;
++    void* manager = api.get_manager();
++    if (!manager) return;
++    s.session = api.create_session(manager, s.tids.data(), s.tids.size(), kTargetNs);
++    if (!s.session) return;
++  }
++  api.report(s.session, frame_ns);
++}
++
++}  // namespace sa2_android_perf
++
++#endif  // __ANDROID__
+diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
+index a3cb5550..4fd532cc 100644
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -37,6 +37,9 @@
+ #if REX_PLATFORM_ANDROID
+ #include <rex/ui/surface_android.h>
+ #endif
++#if defined(__ANDROID__)
++#include "../sa2_android_perf_hint.h"  // sa2-xbla: ADPF frame times
++#endif
+ #if REX_PLATFORM_GNU_LINUX
+ #include <rex/ui/surface_gnulinux.h>
+ #endif
+@@ -2864,6 +2867,13 @@ Presenter::PaintResult VulkanPresenter::PaintAndPresentImpl(bool execute_ui_draw
+   // a [perf] line: the frame rate, and the share of the time each part of the game was busy, with the bottleneck.
+   if (present_result == VK_SUCCESS || present_result == VK_SUBOPTIMAL_KHR) {
+     __atomic_fetch_add(&sa2_android_presented_frames, 1, __ATOMIC_RELAXED);
++    // sa2-xbla (Android): the time since the previous presented frame goes to the ADPF session (60 fps target).
++    static std::chrono::steady_clock::time_point sa2_last_present{};
++    const auto sa2_now = std::chrono::steady_clock::now();
++    if (sa2_last_present.time_since_epoch().count() != 0) {
++      sa2_android_perf::ReportFrame(std::chrono::duration_cast<std::chrono::nanoseconds>(sa2_now - sa2_last_present).count());
++    }
++    sa2_last_present = sa2_now;
+     struct Snapshot {
+       uint64_t frames, draws, pipelines, invalid, ns_draws, ns_textures, ns_pipelines, ns_present, ns_cp_idle, ns_cp_busy;
+     };
