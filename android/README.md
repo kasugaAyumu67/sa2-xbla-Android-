@@ -211,3 +211,26 @@ comprobar que llega cada pulso, busca en el log del juego (`sa2.log`) y en logca
 - `vibración, 5 s: ... fallos del teléfono K`: lo que el teléfono hizo con esas llamadas. K > 0 es un error de Android
   (el texto del error sale en logcat).
 - La línea del arranque: ajuste, vibrador, motor, control de amplitud y permiso.
+
+El launcher relee el resumen al volver a él (`onResume`): tras una sesión, "Última sesión" muestra los datos nuevos sin
+reiniciar la app.
+
+## Vibración: cómo se manda ahora
+
+El juego no manda la vibración en cada cuadro, sino cuando un motor cambia (encender, apagar o cambiar de intensidad).
+Por eso el teléfono ya no vibra un pulso corto: mientras el juego tiene el motor encendido, `NativeBridge` mantiene la
+onda repetida, y la para cuando el juego lo apaga (`motor apagado tras N ms` en logcat dice cuánto duró).
+
+## Rendimiento: la línea [perf]
+
+Cada 5 segundos, el presentador escribe en `sa2.log`:
+
+    [perf] 5 s: 59.8 fps, 16.72 ms per frame; draws 1500 (50 per frame); new pipelines 0; invalid texture bindings 20 (1 per frame)
+
+- **fps y ms por frame**: el ritmo real que ve el jugador.
+- **draws**: dibujos por frame que manda el juego. Muchos dibujos por frame = trabajo de CPU en el hilo del juego.
+- **new pipelines**: pipelines de Vulkan creados en esa ventana. Picos aquí = compilaciones (tirones).
+- **invalid texture bindings**: fetch constants vacías ligadas en ese frame. Muchas = el juego liga texturas inválidas.
+
+Se usa así: si durante un tramo lento los draws por frame se disparan, el cuello está en el juego (CPU). Si los pipelines
+se disparan, en las compilaciones. Si las bindings inválidas se disparan, en el camino de texturas.
