@@ -47,6 +47,18 @@ endif()
 add_library(sa2_recomp OBJECT ${SA2_GENERATED_SOURCES})
 target_include_directories(sa2_recomp PRIVATE "${SA2_GEN_DIR}")
 target_link_libraries(sa2_recomp PRIVATE rex::runtime)
+
+# LTO for the translated game code (sa2_recomp) and the module that links it. nx builds its game code with LTO (and
+# PGO); on Android it was not, and the game code is the bigger part of the frame (log: "game code" 49%). Off if the
+# toolchain cannot do it, so the build keeps working. Release only.
+include(CheckIPOSupported)
+check_ipo_supported(RESULT sa2_ipo_supported OUTPUT sa2_ipo_message LANGUAGES C CXX)
+if(sa2_ipo_supported AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    message(STATUS "sa2: LTO on for sa2_recomp and renut")
+    set_property(TARGET sa2_recomp PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+else()
+    message(STATUS "sa2: LTO off (${sa2_ipo_message})")
+endif()
 rexglue_apply_target_settings(sa2_recomp)
 
 add_library(sa2_data_dll STATIC ${SA2_DLL_SOURCES})
@@ -95,5 +107,8 @@ target_include_directories(renut PRIVATE "${SA2_GEN_DIR}" "${SA2_GEN_PARENT}")
 # The app registered with REX_DEFINE_APP(renut, ...) in src/sa2_android_app.cpp: the SDK entry point runs it by this name.
 target_compile_definitions(renut PRIVATE REX_APP_IDENTIFIER=\"renut\")
 target_link_libraries(renut PRIVATE sa2_recomp rex::runtime)
+if(sa2_ipo_supported AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    set_property(TARGET renut PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+endif()
 rexglue_configure_target(renut GPU_PLUGINS xenos)
 target_link_libraries(renut PRIVATE log android)
