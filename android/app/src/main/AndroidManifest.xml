@@ -3,6 +3,9 @@
 
     <uses-feature android:name="android.hardware.vulkan.version" android:required="false" />
 
+    <!-- The phone's motor (NativeBridge.onPhoneRumble). Without it vibrate() does nothing. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
