@@ -81,7 +81,11 @@ set_source_files_properties("${SA2_DLL_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE 
 # SDLActivity loads libmain.so and calls SDL_main in it (rexglue_configure_target adds the SDK's entry point).
 add_library(renut SHARED src/sa2_android_app.cpp src/sa2_android_pad.cpp src/sa2_android_install.cpp "${SA2_DLL_OBJECT}")
 set_target_properties(renut PROPERTIES OUTPUT_NAME main)
-target_include_directories(renut PRIVATE "${SA2_GEN_DIR}")
+# The generated sources include their header as "generated/renut_init.h", so the folder above SA2_GEN_DIR is searched too.
+get_filename_component(SA2_GEN_PARENT "${SA2_GEN_DIR}/.." ABSOLUTE)
+target_include_directories(renut PRIVATE "${SA2_GEN_DIR}" "${SA2_GEN_PARENT}")
+# The app registered with REX_DEFINE_APP(renut, ...) in src/sa2_android_app.cpp: the SDK entry point runs it by this name.
+target_compile_definitions(renut PRIVATE REX_APP_IDENTIFIER=\"renut\")
 target_link_libraries(renut PRIVATE sa2_recomp rex::runtime)
 rexglue_configure_target(renut GPU_PLUGINS xenos)
 target_link_libraries(renut PRIVATE log android)
