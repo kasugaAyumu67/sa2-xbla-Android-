@@ -1,0 +1,237 @@
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -10,6 +10,9 @@
+  */
+ 
+ #include <algorithm>
++#include <cerrno>
++#include <chrono>
++#include <thread>
+ #include <array>
+ #include <atomic>
+ #include <cstdint>
+@@ -787,21 +790,36 @@
+ }  // namespace
+ 
+ void VulkanPipelineCache::LoadDriverPipelineCache(const std::filesystem::path& path) {
++  // A cache from an earlier run is reloaded by a new one: the saver of the last run is stopped first.
++  StopDriverPipelineCacheSaver();
+   const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
+   const uint32_t driver_version = vulkan_device->properties().driverVersion;
+ 
++  // Why the file is used or not is logged: the log shows it on every start (sa2-xbla sdk-patch 0026).
+   std::vector<uint8_t> data;
++  const char* why = "no file yet";
+   if (FILE* file = rex::filesystem::OpenFile(path, "rb")) {
+     DriverPipelineCacheHeader header = {};
+-    if (fread(&header, sizeof(header), 1, file) == 1 && header.magic == kDriverPipelineCacheMagic &&
+-        header.driver_version == driver_version && header.data_size > 0 &&
+-        header.data_size <= kDriverPipelineCacheMaxSize) {
++    if (fread(&header, sizeof(header), 1, file) != 1) {
++      why = "file shorter than its header";
++    } else if (header.magic != kDriverPipelineCacheMagic) {
++      why = "bad magic";
++    } else if (header.driver_version != driver_version) {
++      why = "made by another driver version";
++    } else if (header.data_size == 0 || header.data_size > kDriverPipelineCacheMaxSize) {
++      why = "bad size in the header";
++    } else {
+       data.resize(size_t(header.data_size));
+-      if (fread(data.data(), 1, data.size(), file) != data.size() ||
+-          XXH3_64bits(data.data(), data.size()) != header.data_hash) {
++      if (fread(data.data(), 1, data.size(), file) != data.size()) {
+         data.clear();
++        why = "file truncated";
++      } else if (XXH3_64bits(data.data(), data.size()) != header.data_hash) {
++        data.clear();
++        why = "hash mismatch";
++      } else {
++        why = "loaded";
+       }
+     }
+     fclose(file);
+@@ -813,62 +831,123 @@
+   VkPipelineCache cache = VK_NULL_HANDLE;
+   if (dfn.vkCreatePipelineCache(device, &create_info, nullptr, &cache) != VK_SUCCESS) {
+     // The driver refused the data: start empty.
++    REXGPU_WARN("VulkanPipelineCache: the driver refused the cache data ({}), starting empty", why);
+     create_info.initialDataSize = 0;
+     create_info.pInitialData = nullptr;
+     if (dfn.vkCreatePipelineCache(device, &create_info, nullptr, &cache) != VK_SUCCESS) {
+       cache = VK_NULL_HANDLE;
+     }
+   }
+-  std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
+-  driver_pipeline_cache_ = cache;
+-  driver_pipeline_cache_path_ = path;
+-  REXGPU_INFO("VulkanPipelineCache: driver pipeline cache {} ({} bytes from the file)",
+-              rex::path_to_utf8(path), data.size());
++  {
++    std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
++    driver_pipeline_cache_ = cache;
++    driver_pipeline_cache_path_ = path;
++  }
++  driver_pipeline_cache_created_.store(0, std::memory_order_relaxed);
++  driver_pipeline_cache_dirty_.store(false, std::memory_order_release);
++  REXGPU_INFO("VulkanPipelineCache: driver pipeline cache {} ({} bytes from the file: {})",
++              rex::path_to_utf8(path), data.size(), why);
++
++  driver_pipeline_cache_saver_stop_.store(false, std::memory_order_release);
++  driver_pipeline_cache_saver_ = std::thread([this]() { DriverPipelineCacheSaverThread(); });
+ }
+ 
+-void VulkanPipelineCache::SaveDriverPipelineCache() {
+-  std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
+-  if (driver_pipeline_cache_ == VK_NULL_HANDLE || driver_pipeline_cache_path_.empty()) {
+-    return;
++void VulkanPipelineCache::StopDriverPipelineCacheSaver() {
++  if (driver_pipeline_cache_saver_.joinable()) {
++    driver_pipeline_cache_saver_stop_.store(true, std::memory_order_release);
++    driver_pipeline_cache_saver_.join();
+   }
+-  const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+-  const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+-  const VkDevice device = vulkan_device->device();
++}
+ 
+-  size_t size = 0;
+-  if (dfn.vkGetPipelineCacheData(device, driver_pipeline_cache_, &size, nullptr) != VK_SUCCESS || size == 0) {
+-    return;
++void VulkanPipelineCache::DriverPipelineCacheSaverThread() {
++  // Saves the driver cache while the game runs, so a process that Android kills keeps the pipelines it made
++  // (sa2-xbla sdk-patch 0026). It saves only after new pipelines, at most every 10 s.
++  using Clock = std::chrono::steady_clock;
++  Clock::time_point last_save = Clock::now();
++  while (!driver_pipeline_cache_saver_stop_.load(std::memory_order_acquire)) {
++    std::this_thread::sleep_for(std::chrono::milliseconds(250));
++    if (!driver_pipeline_cache_dirty_.load(std::memory_order_acquire)) continue;
++    if (Clock::now() - last_save < std::chrono::seconds(10)) continue;
++    SaveDriverPipelineCache("periodic");
++    last_save = Clock::now();
+   }
+-  std::vector<uint8_t> data(size);
+-  if (dfn.vkGetPipelineCacheData(device, driver_pipeline_cache_, &size, data.data()) != VK_SUCCESS || size == 0) {
+-    return;
++}
++
++void VulkanPipelineCache::SaveDriverPipelineCache(const char* reason) {
++  using Clock = std::chrono::steady_clock;
++  const Clock::time_point start = Clock::now();
++  driver_pipeline_cache_dirty_.store(false, std::memory_order_release);
++
++  // The driver is queried under the lock (the cache is externally synchronised); the file is written outside it.
++  std::filesystem::path path;
++  std::vector<uint8_t> data;
++  uint32_t driver_version = 0;
++  {
++    std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
++    if (driver_pipeline_cache_ == VK_NULL_HANDLE || driver_pipeline_cache_path_.empty()) {
++      REXGPU_WARN("VulkanPipelineCache: driver pipeline cache not saved ({}): no cache is open", reason);
++      return;
++    }
++    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
++    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
++    const VkDevice device = vulkan_device->device();
++    driver_version = vulkan_device->properties().driverVersion;
++    path = driver_pipeline_cache_path_;
++    size_t size = 0;
++    VkResult result = dfn.vkGetPipelineCacheData(device, driver_pipeline_cache_, &size, nullptr);
++    if (result != VK_SUCCESS || size == 0) {
++      REXGPU_WARN("VulkanPipelineCache: driver pipeline cache not saved ({}): query result={} size={}", reason,
++                  int32_t(result), size);
++      return;
++    }
++    data.resize(size);
++    result = dfn.vkGetPipelineCacheData(device, driver_pipeline_cache_, &size, data.data());
++    if (result != VK_SUCCESS || size == 0) {
++      REXGPU_WARN("VulkanPipelineCache: driver pipeline cache not saved ({}): data result={} size={}", reason,
++                  int32_t(result), size);
++      return;
++    }
++    data.resize(size);
+   }
+-  data.resize(size);
+ 
+   // Written beside the file and renamed over it: a process killed while writing leaves the previous file whole.
+-  std::filesystem::path temp = driver_pipeline_cache_path_;
++  std::filesystem::path temp = path;
+   temp += ".tmp";
+   FILE* file = rex::filesystem::OpenFile(temp, "wb");
+   if (!file) {
++    REXGPU_WARN("VulkanPipelineCache: driver pipeline cache not saved ({}): cannot open {} ({})", reason,
++                rex::path_to_utf8(temp), std::strerror(errno));
+     return;
+   }
+-  const DriverPipelineCacheHeader header = {kDriverPipelineCacheMagic, vulkan_device->properties().driverVersion,
+-                                            data.size(), XXH3_64bits(data.data(), data.size())};
+-  bool ok = fwrite(&header, sizeof(header), 1, file) == 1 && fwrite(data.data(), 1, data.size(), file) == data.size();
+-  ok = fclose(file) == 0 && ok;
+-  std::error_code ec;
+-  if (ok) {
+-    std::filesystem::rename(temp, driver_pipeline_cache_path_, ec);
+-    ok = !ec;
++  const DriverPipelineCacheHeader header = {kDriverPipelineCacheMagic, driver_version, data.size(),
++                                            XXH3_64bits(data.data(), data.size())};
++  const bool header_ok = fwrite(&header, sizeof(header), 1, file) == 1;
++  const bool data_ok = fwrite(data.data(), 1, data.size(), file) == data.size();
++  const bool close_ok = fclose(file) == 0;
++  if (!header_ok || !data_ok || !close_ok) {
++    REXGPU_WARN("VulkanPipelineCache: driver pipeline cache not saved ({}): write failed (header {}, data {}, close {}; {})",
++                reason, header_ok, data_ok, close_ok, std::strerror(errno));
++    std::error_code ec;
++    std::filesystem::remove(temp, ec);
++    return;
+   }
+-  if (!ok) {
++  std::error_code ec;
++  std::filesystem::rename(temp, path, ec);
++  if (ec) {
++    REXGPU_WARN("VulkanPipelineCache: driver pipeline cache not saved ({}): rename failed: {}", reason, ec.message());
+     std::filesystem::remove(temp, ec);
++    return;
+   }
++  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
++  REXGPU_INFO("VulkanPipelineCache: driver pipeline cache saved ({}): {} bytes, {} pipelines made this run, {} ms",
++              reason, data.size(), driver_pipeline_cache_created_.load(std::memory_order_relaxed), ms);
+ }
+ 
+ void VulkanPipelineCache::ShutdownShaderStorage() {
+-  // The driver pipeline cache goes out with the storage: saved, then destroyed (pipelines already made stay valid).
+-  SaveDriverPipelineCache();
++  // The driver pipeline cache goes out with the storage: the saver stops, the cache is saved, then destroyed
++  // (pipelines already made stay valid).
++  StopDriverPipelineCacheSaver();
++  SaveDriverPipelineCache("shutdown");
+   {
+     std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
+     if (driver_pipeline_cache_ != VK_NULL_HANDLE) {
+@@ -3714,6 +3793,9 @@
+         uint32_t(use_dynamic_rendering));
+     return false;
+   }
++  // Driver pipeline cache (sa2-xbla sdk-patch 0026): the saver saves it after new pipelines.
++  driver_pipeline_cache_created_.fetch_add(1, std::memory_order_relaxed);
++  driver_pipeline_cache_dirty_.store(true, std::memory_order_release);
+   bool was_placeholder =
+       creation_arguments.pipeline->second.is_placeholder.load(std::memory_order_acquire);
+   VkPipeline old_pipeline =
+--- a/include/rex/graphics/vulkan/pipeline_cache.h
++++ b/include/rex/graphics/vulkan/pipeline_cache.h
+@@ -445,7 +445,14 @@
+   VkPipelineCache driver_pipeline_cache_ = VK_NULL_HANDLE;
+   std::filesystem::path driver_pipeline_cache_path_;
+   void LoadDriverPipelineCache(const std::filesystem::path& path);
+-  void SaveDriverPipelineCache();
++  void StopDriverPipelineCacheSaver();
++  void DriverPipelineCacheSaverThread();
++  void SaveDriverPipelineCache(const char* reason);
++  // Set when a pipeline is made with the driver cache; the saver thread clears it when it saves (sa2-xbla 0026).
++  std::atomic<bool> driver_pipeline_cache_dirty_{false};
++  std::atomic<uint64_t> driver_pipeline_cache_created_{0};
++  std::atomic<bool> driver_pipeline_cache_saver_stop_{false};
++  std::thread driver_pipeline_cache_saver_;
+ 
+   // Pipeline storage output stream, for preload in the next emulator runs.
+   FILE* pipeline_storage_file_ = nullptr;
