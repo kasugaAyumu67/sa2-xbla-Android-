@@ -44,6 +44,9 @@ object NativeBridge {
 
     private const val PULSE_MS = 60L
 
+    /** Frames the game has put on the screen since it started (0 without the library). */
+    fun presentedFrames(): Long = if (loaded) presentedFramesNative() else 0L
+
     /** Sends the touch controls' state: XInput button bits and the left stick (-32767..32767, +Y up). */
     fun pad(buttons: Int, lx: Int, ly: Int) {
         if (loaded) setPad(buttons, 0, 0, lx, ly)
@@ -57,6 +60,7 @@ object NativeBridge {
         if (loaded) extractStfsNative(pkg.absolutePath, outDir.absolutePath)
         else "No se pudo cargar libmain.so"
 
+    @JvmStatic private external fun presentedFramesNative(): Long
     @JvmStatic private external fun setPad(buttons: Int, lt: Int, rt: Int, lx: Int, ly: Int)
     @JvmStatic private external fun extractStfsNative(pkg: String, outDir: String): String
 }

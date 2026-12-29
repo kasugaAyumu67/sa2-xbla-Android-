@@ -7,8 +7,11 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -41,6 +44,7 @@ class LauncherActivity : ComponentActivity() {
     private lateinit var folderButton: Button
     private lateinit var prepareButton: Button
     private lateinit var dlcButton: Button
+    private lateinit var sessionText: TextView
 
     // Jugar was pressed before the shaders were prepared: the game starts when the preparation has finished.
     private var pendingPlay = false
@@ -111,7 +115,12 @@ class LauncherActivity : ComponentActivity() {
             setOnClickListener { pickDlc.launch(arrayOf("*/*")) }
         }
 
-        return LinearLayout(this).apply {
+        sessionText = TextView(this).apply {
+            setTextColor(Color.LTGRAY)
+            textSize = 14f
+            gravity = Gravity.CENTER
+        }
+        val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(pad(24f), pad(24f), pad(24f), pad(24f))
@@ -123,7 +132,42 @@ class LauncherActivity : ComponentActivity() {
             addView(folderButton, lp(pad(8f)))
             addView(prepareButton, lp(pad(8f)))
             addView(dlcButton, lp(pad(8f)))
+            addView(section("Ajustes"), lp(pad(28f)))
+            addView(checkBox("Sincronizar con la pantalla (vsync). Se aplica al reiniciar el juego", AppSettings.vsync(this@LauncherActivity)) {
+                AppSettings.setVsync(this@LauncherActivity, it)
+            }, lp(pad(8f)))
+            addView(checkBox("Mostrar contador de fps en el juego", AppSettings.showFps(this@LauncherActivity)) {
+                AppSettings.setShowFps(this@LauncherActivity, it)
+            }, lp(pad(8f)))
+            addView(checkBox("Vibración del teléfono", AppSettings.vibration(this@LauncherActivity)) {
+                AppSettings.setVibration(this@LauncherActivity, it)
+            }, lp(pad(8f)))
+            addView(checkBox("Ocultar los controles táctiles al usar un mando", AppSettings.hideTouchWithGamepad(this@LauncherActivity)) {
+                AppSettings.setHideTouchWithGamepad(this@LauncherActivity, it)
+            }, lp(pad(8f)))
+            addView(section("Rendimiento"), lp(pad(28f)))
+            addView(sessionText, lp(pad(8f)))
         }
+        // The whole launcher scrolls: the settings are below the install and play buttons, and on a short screen the
+        // column is taller than the window. fillViewport keeps it centred when it fits.
+        return ScrollView(this).apply {
+            isFillViewport = true
+            addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun section(text: String) = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 20f
+        gravity = Gravity.CENTER
+    }
+
+    private fun checkBox(label: String, checked: Boolean, onChange: (Boolean) -> Unit) = CheckBox(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        isChecked = checked
+        setOnCheckedChangeListener { _, on -> onChange(on) }
     }
 
     private fun lp(top: Int) = LinearLayout.LayoutParams(
@@ -131,6 +175,11 @@ class LauncherActivity : ComponentActivity() {
     ).apply { topMargin = top; gravity = Gravity.CENTER_HORIZONTAL }
 
     private fun refresh() {
+        sessionText.text = AppSettings.lastSession(this)?.let {
+            String.format(java.util.Locale.US,
+                "Última sesión: %.1f fps de media, el peor medio segundo %.1f fps (%d frames).",
+                it.avgFps, it.worstFps, it.frames)
+        } ?: "Todavía no hay sesiones medidas. Juega y vuelve aquí para ver los fps."
         val installed = GameImporter.isInstalled(Sa2Paths.gameDir(this))
         val prepared = installed && Sa2Prepare.isPrepared(this)
         playButton.isEnabled = installed
