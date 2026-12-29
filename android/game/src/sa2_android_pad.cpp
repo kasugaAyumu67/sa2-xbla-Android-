@@ -25,6 +25,7 @@
 #include <vector>
 
 #include <rex/hook.h>
+#include <rex/logging.h>
 #include <rex/ppc.h>
 
 #include "sa2_android_prepare.h"
@@ -237,6 +238,25 @@ jmethodID g_on_rumble = nullptr;
 
 // Called on the game's thread (not the Java one): attaches the thread when it is not attached yet.
 void PhoneRumble(uint16_t left, uint16_t right) {
+  // Counts for sa2.log: every 5 s, and the first pulse. The game thread calls this only.
+  static uint64_t calls = 0, on = 0;
+  static uint16_t strongest = 0;
+  static auto since = std::chrono::steady_clock::now();
+  const uint16_t strength = left > right ? left : right;
+  ++calls;
+  if (strength) {
+    ++on;
+    if (strength > strongest) strongest = strength;
+    if (on == 1) REXLOG_INFO("[sa2] phone rumble: the game's first pulse (motor {} of 65535)", strength);
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (now - since >= std::chrono::seconds(5)) {
+    REXLOG_INFO("[sa2] phone rumble, 5 s: {} calls from the game, {} with a motor on, strongest {} of 65535",
+                calls, on, strongest);
+    calls = on = 0;
+    strongest = 0;
+    since = now;
+  }
   JavaVM* vm = g_vm;
   if (!vm || !g_bridge || !g_on_rumble) return;
   JNIEnv* env = nullptr;
