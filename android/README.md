@@ -223,14 +223,21 @@ onda repetida, y la para cuando el juego lo apaga (`motor apagado tras N ms` en 
 
 ## Rendimiento: la línea [perf]
 
-Cada 5 segundos, el presentador escribe en `sa2.log`:
+Cada 5 segundos, el presentador escribe en `sa2.log` una línea como esta:
 
-    [perf] 5 s: 59.8 fps, 16.72 ms per frame; draws 1500 (50 per frame); new pipelines 0; invalid texture bindings 20 (1 per frame)
+    [perf] 5 s: 14.3 fps (70.00 ms per frame). Busy: presenting 45% (waits for the display), draws 52%, textures 21%, pipelines 3%, game code 55%. Draws per frame 310, invalid texture bindings per frame 22.0. Bottleneck: command processor (draws, textures, pipelines).
 
 - **fps y ms por frame**: el ritmo real que ve el jugador.
-- **draws**: dibujos por frame que manda el juego. Muchos dibujos por frame = trabajo de CPU en el hilo del juego.
-- **new pipelines**: pipelines de Vulkan creados en esa ventana. Picos aquí = compilaciones (tirones).
-- **invalid texture bindings**: fetch constants vacías ligadas en ese frame. Muchas = el juego liga texturas inválidas.
+- **Busy**: qué parte del tiempo de reloj estuvo ocupada cada zona. Son porcentajes del tiempo de la ventana, y pueden
+  sumar más de 100 % porque el procesador de comandos y el hilo del juego corren en paralelo.
+  - *presenting*: presentar el frame, incluida la espera del vsync (no es trabajo: esperar a la pantalla cuenta aquí).
+  - *draws*: el procesador de comandos dibujando, sin contar texturas ni pipelines.
+  - *textures*: ligar las texturas de cada draw (`BindingInfoFromFetchConstant`).
+  - *pipelines*: crear pipelines nuevos (`EnsurePipelineCreated`).
+  - *game code*: el hilo del juego fuera de presentar (el código del juego, PowerPC).
+- **Draws per frame** y **invalid texture bindings per frame**: el trabajo por frame, para leer los porcentajes.
+- **Bottleneck**: se decide así. Con 58 fps o más: ninguno. Por debajo: si el procesador de comandos ocupa más tiempo que
+  el hilo del juego, el cuello es el procesador de comandos; si no, es el código del juego.
 
-Se usa así: si durante un tramo lento los draws por frame se disparan, el cuello está en el juego (CPU). Si los pipelines
-se disparan, en las compilaciones. Si las bindings inválidas se disparan, en el camino de texturas.
+Lo que no mide: el tiempo de los demás comandos del procesador (copias, resoluciones) queda dentro de "draws" solo si
+pasa por `IssueDraw`. Si "busy" suma bajo y el fps también, el resto está fuera de lo medido.
