@@ -1,8 +1,8 @@
 diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
-index abdc061..68cf9fe 100644
+index abdc0611..0b4eb9d6 100644
 --- a/src/input/input_system.cpp
 +++ b/src/input/input_system.cpp
-@@ -556,8 +556,23 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+@@ -556,8 +556,28 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
    return X_ERROR_SUCCESS;
  }
  
@@ -19,8 +19,13 @@ index abdc061..68cf9fe 100644
    SCOPE_profile_cpu_f("hid");
 +#if defined(__ANDROID__)
 +  if (sa2_android_phone_rumble) {
-+    const bool on = vibration && REXCVAR_GET(input_rumble);
-+    sa2_android_phone_rumble(on ? vibration->left_motor_speed : 0, on ? vibration->right_motor_speed : 0);
++    // The motors are big-endian (be<uint16_t>): assigned to plain values, as the XInput driver does.
++    uint16_t left = 0, right = 0;
++    if (vibration && REXCVAR_GET(input_rumble)) {
++      left = vibration->left_motor_speed;
++      right = vibration->right_motor_speed;
++    }
++    sa2_android_phone_rumble(left, right);
 +  }
 +#endif
    if (!assignment_) {
