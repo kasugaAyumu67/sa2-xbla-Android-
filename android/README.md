@@ -165,3 +165,38 @@ entrada; al tocar la pantalla vuelven. Se apaga en el panel de edición ("Oculta
 se guardan en `AppSettings` (SharedPreferences `sa2_settings`).
 
 Sin probar en el teléfono todavía: la compilación de Kotlin y del parche 0019 no se ha ejecutado en el runner.
+
+## Rendimiento (medido en el Poco, log de la sesión del 28-dic)
+
+Los fps salen de las marcas `early acquisition: N of M frames` del presentador (cada 600 frames), con su hora:
+
+- El juego va a unos 60 fps: los tramos de 600 frames dan 58 a 60, con dos bajadas (52 fps, y 17 fps durante 34 s).
+- El presentador no espera al refresco: `implicit vsync no`, modo MAILBOX. Ese es el orden de prioridad del SDK en
+  Android (IMMEDIATE, luego MAILBOX, luego FIFO_RELAXED, luego FIFO), por eso el vsync no existía en la app.
+- El ritmo de 60 viene del vblank que emula el SDK (`SetInterruptCallback`), no del presentador.
+- El aviso `Texture fetch constant ... has "invalid" type` salía 2.274 veces en 4 minutos (80 % del log). Parte de los tramos lentos
+  coincide con esa inundación (no todos: el de 52 fps no tiene avisos). El parche `sdk-patches/0020-android-invalid-fetch-log-once.patch` lo deja en 1, 2, 4, 8...
+  ocurrencias. La causa de fondo (el juego liga fetch constants vacías en casi cada draw) sigue sin resolver.
+- Fallan al abrirse 24 paquetes del juego (`gd\prs\*.pak`, `forMovie.pak`, ...), con 0xC000000F. Lo más probable es que
+  falten en el `game/` del teléfono; hay que comprobarlo con la carpeta extraída.
+
+Ajustes nuevos: vsync (on por defecto: FIFO, sin tearing; off: MAILBOX/IMMEDIATE). Se aplica al reiniciar el juego.
+
+Para 100-120 fps hay que desacoplar la lógica del juego del vblank de 60 Hz. Hoy la velocidad de SA2 sigue a su frame
+rate (lo dice la documentación de sa2-nx): subir los fps sin más aceleraría el juego. Antes de eso: fijar 60 estables
+(ADPF y el overlay de fps, como hacen Blue Dragon Recomp y Liberty Recompiled), y luego medir qué tanto de cada cuadro
+es CPU y cuánto GPU.
+
+## Launcher: ajustes, contador de fps y resumen de rendimiento
+
+Los ajustes ya no están en el panel de edición, sino en el launcher (que ahora se puede desplazar):
+
+- **Sincronizar con la pantalla (vsync)**: activado por defecto (FIFO, sin tearing). Desactivado, el presentador usa
+  MAILBOX o IMMEDIATE. Se aplica al reiniciar el juego: el SDK lee esas cvars al crear el swapchain.
+- **Mostrar contador de fps en el juego**: fps y tiempo de cuadro, arriba a la derecha. Los cuenta el parche
+  `sdk-patches/0021-android-presented-frames.patch` (frames que el presentador pone en pantalla).
+- **Vibración del teléfono** y **ocultar los controles táctiles al usar un mando**.
+- **Rendimiento**: al parar el juego se guarda la media de fps de la sesión, el peor medio segundo y los frames. El
+  launcher lo muestra como "Última sesión".
+
+El contador se muestrea cada medio segundo, también cuando está oculto, para que el resumen siempre exista.
