@@ -1,0 +1,65 @@
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -75,6 +75,46 @@
+ 
+ #include <rex/main_android.h>
+ #include <rex/string.h>
++
++#if defined(__ANDROID__)
++// sa2-xbla (0028): the CPUs with the highest maximum frequency (the big and prime clusters), read once from sysfs.
++// Pinning the game's threads there is what halved the game thread's CPU time in MarathonRecomp-Android v0.2.0.
++// If the frequencies cannot be read, every CPU is used and nothing changes.
++static cpu_set_t AndroidBigCoresMask() {
++  static const cpu_set_t mask = [] {
++    cpu_set_t set;
++    CPU_ZERO(&set);
++    const long count = sysconf(_SC_NPROCESSORS_CONF);
++    std::vector<long> freq(size_t(count > 0 ? count : 0), 0);
++    long max_freq = 0;
++    for (long i = 0; i < long(freq.size()); ++i) {
++      char path[128];
++      snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%ld/cpufreq/cpuinfo_max_freq", i);
++      if (FILE* file = fopen(path, "r")) {
++        long value = 0;
++        if (fscanf(file, "%ld", &value) == 1) {
++          freq[size_t(i)] = value;
++        }
++        fclose(file);
++      }
++      max_freq = std::max(max_freq, freq[size_t(i)]);
++    }
++    for (long i = 0; i < long(freq.size()); ++i) {
++      if (max_freq > 0 && freq[size_t(i)] * 4 >= max_freq * 3) {
++        CPU_SET(int(i), &set);
++      }
++    }
++    if (CPU_COUNT(&set) == 0) {
++      for (long i = 0; i < count; ++i) {
++        CPU_SET(int(i), &set);
++      }
++    }
++    return set;
++  }();
++  return mask;
++}
++#endif  // __ANDROID__
++
+ #endif
+ 
+ #if REX_PLATFORM_LINUX
+@@ -1631,7 +1671,14 @@
+     // One try. `stack`: a block already taken from the pool, or null to take one here.
+     auto create = [&](void* stack) -> int {
+       if (pooled_bytes == 0) {
+-        return pthread_create(&thread_, &attr, ThreadStartRoutine, start_data);
++        const int create_result = pthread_create(&thread_, &attr, ThreadStartRoutine, start_data);
++#if defined(__ANDROID__)
++      if (create_result == 0) {
++        cpu_set_t big_cores = AndroidBigCoresMask();
++        pthread_setaffinity_np(thread_, sizeof(big_cores), &big_cores);  // sa2-xbla 0028; best effort
++      }
++#endif
++      return create_result;
+       }
+       if (stack == nullptr) {
+         stack = switch_reaper::TakeStack(pooled_bytes);
