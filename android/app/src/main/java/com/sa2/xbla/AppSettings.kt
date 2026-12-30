@@ -15,6 +15,7 @@ object AppSettings {
     private const val PRESENT_OWN_THREAD = "present_own_thread"
     private const val DYNAMIC_RENDERING = "dynamic_rendering"
     private const val ALLOW_INVALID_FETCH = "allow_invalid_fetch"
+    private const val EXTENDED_DYNAMIC_STATE = "extended_dynamic_state"
     private const val LAST_FPS_AVG = "last_fps_avg"
     private const val LAST_FPS_WORST = "last_fps_worst"
     private const val LAST_FRAMES = "last_frames"
@@ -60,6 +61,13 @@ object AppSettings {
 
     fun setAllowInvalidFetch(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(ALLOW_INVALID_FETCH, on).apply()
+    }
+
+    /** VK_EXT_extended_dynamic_state: cull mode and front face per draw, fewer pipelines (off by default). Read at start-up. */
+    fun extendedDynamicState(context: Context): Boolean = prefs(context).getBoolean(EXTENDED_DYNAMIC_STATE, false)
+
+    fun setExtendedDynamicState(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(EXTENDED_DYNAMIC_STATE, on).apply()
     }
 
     /** The frame-rate counter on screen during the game (off by default). */

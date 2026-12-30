@@ -162,6 +162,9 @@ class LauncherActivity : ComponentActivity() {
             addView(checkBox("Tolerar texturas vacías (prueba). Se aplica al reiniciar el juego", AppSettings.allowInvalidFetch(this@LauncherActivity)) {
                 AppSettings.setAllowInvalidFetch(this@LauncherActivity, it)
             })
+            addView(checkBox("Estado dinámico extendido (cull y front face). Se aplica al reiniciar el juego", AppSettings.extendedDynamicState(this@LauncherActivity)) {
+                AppSettings.setExtendedDynamicState(this@LauncherActivity, it)
+            })
             addView(sessionText, lp(pad(8f)))
         }
         // The whole launcher scrolls: the settings are below the install and play buttons, and on a short screen the

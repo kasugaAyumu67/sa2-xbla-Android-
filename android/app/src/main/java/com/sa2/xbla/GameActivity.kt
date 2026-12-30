@@ -219,6 +219,7 @@ class GameActivity : SDLActivity() {
             "--present_own_thread=${AppSettings.presentOwnThread(this)}",
             "--vulkan_dynamic_rendering=${AppSettings.dynamicRendering(this)}",
             "--gpu_allow_invalid_fetch_constants=${AppSettings.allowInvalidFetch(this)}",
+            "--vulkan_extended_dynamic_state=${AppSettings.extendedDynamicState(this)}",
         )
     }
 
@@ -244,6 +245,9 @@ class GameActivity : SDLActivity() {
         })
         column.addView(box("Tolerar texturas vacías (prueba)", AppSettings.allowInvalidFetch(this)) {
             AppSettings.setAllowInvalidFetch(this, it)
+        })
+        column.addView(box("Estado dinámico extendido (cull y front face)", AppSettings.extendedDynamicState(this)) {
+            AppSettings.setExtendedDynamicState(this, it)
         })
         AlertDialog.Builder(this)
             .setTitle("Ajustes del juego")
