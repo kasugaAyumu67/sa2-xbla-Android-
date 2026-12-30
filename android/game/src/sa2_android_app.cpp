@@ -64,10 +64,6 @@ class Sa2AndroidApp : public rex::ReXApp {
 
   void OnPostInitLogging() override {
     SetDefault("gpu_plugin", "xenos");
-    // The game binds an empty ("invalid") texture fetch constant on almost every draw; treated as an error, each one
-    // counts as a failed texture (log: invalid texture bindings per frame in the 60 fps stages). The real hardware
-    // reads it as empty, so the game is allowed to do the same. Applies only when the player has not changed it.
-    SetDefault("gpu_allow_invalid_fetch_constants", "true");
     ForceFlag("license_mask", kSa2LicenseMask);
   }
 
