@@ -153,6 +153,15 @@ class LauncherActivity : ComponentActivity() {
                 AppSettings.setHideTouchWithGamepad(this@LauncherActivity, it)
             }, lp(pad(8f)))
             addView(section("Rendimiento"), lp(pad(28f)))
+            addView(checkBox("Presentar en hilo propio. Se aplica al reiniciar el juego", AppSettings.presentOwnThread(this@LauncherActivity)) {
+                AppSettings.setPresentOwnThread(this@LauncherActivity, it)
+            })
+            addView(checkBox("Render dinámico de Vulkan. Se aplica al reiniciar el juego", AppSettings.dynamicRendering(this@LauncherActivity)) {
+                AppSettings.setDynamicRendering(this@LauncherActivity, it)
+            })
+            addView(checkBox("Tolerar texturas vacías (prueba). Se aplica al reiniciar el juego", AppSettings.allowInvalidFetch(this@LauncherActivity)) {
+                AppSettings.setAllowInvalidFetch(this@LauncherActivity, it)
+            })
             addView(sessionText, lp(pad(8f)))
         }
         // The whole launcher scrolls: the settings are below the install and play buttons, and on a short screen the

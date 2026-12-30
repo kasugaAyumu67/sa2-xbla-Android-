@@ -20,6 +20,10 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.app.AlertDialog
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
 import android.widget.FrameLayout
 import android.widget.TextView
 import org.libsdl.app.SDLActivity
@@ -149,6 +153,23 @@ class GameActivity : SDLActivity() {
                 leftMargin = m
             }
         )
+        // Ajustes button, top right: the settings panel of the game (the options apply at the next start).
+        val menuButton = Button(this).apply {
+            text = "Ajustes"
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0x99000000.toInt())
+            setOnClickListener { showGameMenu() }
+        }
+        addContentView(
+            menuButton,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END).apply {
+                topMargin = m
+                rightMargin = m
+            }
+        )
         if (prepareMode) {
             // Shader preparation (Sa2Prepare): the game runs underneath, but the player does not see it and cannot
             // touch it. An opaque cover takes the whole screen and eats every touch until prepare.done appears; only
@@ -194,7 +215,42 @@ class GameActivity : SDLActivity() {
             // The painting thread's breakdown, every 600 frames in sa2.log ([presenter] PaintAndPresent breakdown). Off on
             // Android by default; a few clock reads per frame. Read at start-up.
             "--present_painted_profile=true",
+            // Options of the Ajustes panel (launcher or the in-game button). Read at start-up.
+            "--present_own_thread=${AppSettings.presentOwnThread(this)}",
+            "--vulkan_dynamic_rendering=${AppSettings.dynamicRendering(this)}",
+            "--gpu_allow_invalid_fetch_constants=${AppSettings.allowInvalidFetch(this)}",
         )
+    }
+
+    /** The Ajustes dialog: the same options as the launcher's Rendimiento section. Applied at the next start. */
+    private fun showGameMenu() {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f).toInt(), dp(8f).toInt(), dp(20f).toInt(), 0)
+        }
+        fun box(label: String, checked: Boolean, onChange: (Boolean) -> Unit) = CheckBox(this).apply {
+            text = label
+            isChecked = checked
+            setOnCheckedChangeListener { _, on -> onChange(on) }
+        }
+        column.addView(box("Sincronizar con la pantalla (vsync)", AppSettings.vsync(this)) {
+            AppSettings.setVsync(this, it)
+        })
+        column.addView(box("Presentar en hilo propio", AppSettings.presentOwnThread(this)) {
+            AppSettings.setPresentOwnThread(this, it)
+        })
+        column.addView(box("Render dinámico de Vulkan", AppSettings.dynamicRendering(this)) {
+            AppSettings.setDynamicRendering(this, it)
+        })
+        column.addView(box("Tolerar texturas vacías (prueba)", AppSettings.allowInvalidFetch(this)) {
+            AppSettings.setAllowInvalidFetch(this, it)
+        })
+        AlertDialog.Builder(this)
+            .setTitle("Ajustes del juego")
+            .setMessage("Los cambios se aplican al reiniciar el juego.")
+            .setView(column)
+            .setPositiveButton("Cerrar", null)
+            .show()
     }
 
     /** A physical gamepad is in use: the touch controls go away (AppSettings.hideTouchWithGamepad), and the pad sends nothing. */
