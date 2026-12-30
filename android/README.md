@@ -17,7 +17,7 @@ Port de sa2-nx (ReXGlue, SDK con parches de Android) a Android arm64. Lo hace el
 | 5b | Preparación de shaders en el teléfono (primer arranque tras instalar) | `Sa2Prepare.kt`, `sa2_android_prepare.h`, `sa2_android_pad.cpp`, `sa2_android_app.cpp` | Hecho; sin compilar ni probar |
 | SDK 16 | Caché de pipelines del driver (`VkPipelineCache`) persistida | `android/sdk-patches/0016-*.patch` | Hecho: aplica tras el 0015; sin compilar. Tres funciones añadidas a `device_1_0.inc` |
 | SDK 25 | ADPF: sesión de Performance Hint (hilo de juego, de pintado y frames a 60 fps), cargada en tiempo de ejecución desde libandroid.so | `android/sdk-patches/0025-*.patch`, `src/ui/sa2_android_perf_hint.h` | Hecho: aplica tras el 0024 (25/25 sobre el SDK de nx); sin compilar ni probar en el teléfono |
-| SDK 26 | Caché del driver: guardado periódico en un hilo propio (cada 10 s tras pipelines nuevos) y motivo de cada carga y cada fallo en el log | `android/sdk-patches/0026-*.patch` | Hecho: aplica tras el 0025 (26/26 sobre el SDK de nx); sin compilar ni probar en el teléfono |
+| SDK 26 | Caché del driver: guardado periódico en un hilo propio (cada 10 s tras pipelines nuevos) y motivo de cada carga y cada fallo en el log | `android/sdk-patches/0026-*.patch` | Verificado en el log 2026-12-29 (sa2_1.log): carga y guardado funcionan. Hecho: aplica tras el 0025 (26/26 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 
 ### Paso 2 y 3: el módulo de datos
 

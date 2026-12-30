@@ -42,17 +42,17 @@
 -      if (fread(data.data(), 1, data.size(), file) != data.size() ||
 -          XXH3_64bits(data.data(), data.size()) != header.data_hash) {
 +      if (fread(data.data(), 1, data.size(), file) != data.size()) {
-         data.clear();
++        data.clear();
 +        why = "file truncated";
 +      } else if (XXH3_64bits(data.data(), data.size()) != header.data_hash) {
-+        data.clear();
+         data.clear();
 +        why = "hash mismatch";
 +      } else {
 +        why = "loaded";
        }
      }
      fclose(file);
-@@ -813,62 +831,123 @@
+@@ -813,62 +831,126 @@
    VkPipelineCache cache = VK_NULL_HANDLE;
    if (dfn.vkCreatePipelineCache(device, &create_info, nullptr, &cache) != VK_SUCCESS) {
      // The driver refused the data: start empty.
@@ -128,7 +128,10 @@
 +  {
 +    std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
 +    if (driver_pipeline_cache_ == VK_NULL_HANDLE || driver_pipeline_cache_path_.empty()) {
-+      REXGPU_WARN("VulkanPipelineCache: driver pipeline cache not saved ({}): no cache is open", reason);
++      // At shutdown with no cache open (the game never started it) there is nothing to save: no warning.
++      if (std::strcmp(reason, "shutdown") != 0) {
++        REXGPU_WARN("VulkanPipelineCache: driver pipeline cache not saved ({}): no cache is open", reason);
++      }
 +      return;
 +    }
 +    const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
@@ -207,7 +210,7 @@
    {
      std::lock_guard<std::mutex> lock(driver_pipeline_cache_lock_);
      if (driver_pipeline_cache_ != VK_NULL_HANDLE) {
-@@ -3714,6 +3793,9 @@
+@@ -3714,6 +3796,9 @@
          uint32_t(use_dynamic_rendering));
      return false;
    }
