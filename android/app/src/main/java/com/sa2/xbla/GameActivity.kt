@@ -220,6 +220,7 @@ class GameActivity : SDLActivity() {
             "--vulkan_dynamic_rendering=${AppSettings.dynamicRendering(this)}",
             "--gpu_allow_invalid_fetch_constants=${AppSettings.allowInvalidFetch(this)}",
             "--vulkan_extended_dynamic_state=${AppSettings.extendedDynamicState(this)}",
+            "--occlusion_query_enable=${AppSettings.occlusionQueries(this)}",
         )
     }
 
@@ -248,6 +249,9 @@ class GameActivity : SDLActivity() {
         })
         column.addView(box("Estado dinámico extendido (cull y front face)", AppSettings.extendedDynamicState(this)) {
             AppSettings.setExtendedDynamicState(this, it)
+        })
+        column.addView(box("Consultas de oclusión (prueba en Mali: desactivar)", AppSettings.occlusionQueries(this)) {
+            AppSettings.setOcclusionQueries(this, it)
         })
         AlertDialog.Builder(this)
             .setTitle("Ajustes del juego")
