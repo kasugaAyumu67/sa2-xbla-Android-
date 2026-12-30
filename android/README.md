@@ -18,6 +18,7 @@ Port de sa2-nx (ReXGlue, SDK con parches de Android) a Android arm64. Lo hace el
 | SDK 16 | Caché de pipelines del driver (`VkPipelineCache`) persistida | `android/sdk-patches/0016-*.patch` | Hecho: aplica tras el 0015; sin compilar. Tres funciones añadidas a `device_1_0.inc` |
 | SDK 25 | ADPF: sesión de Performance Hint (hilo de juego, de pintado y frames a 60 fps), cargada en tiempo de ejecución desde libandroid.so | `android/sdk-patches/0025-*.patch`, `src/ui/sa2_android_perf_hint.h` | Hecho: aplica tras el 0024 (25/25 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 | SDK 26 | Caché del driver: guardado periódico en un hilo propio (cada 10 s tras pipelines nuevos) y motivo de cada carga y cada fallo en el log | `android/sdk-patches/0026-*.patch` | Verificado en el log 2026-12-29 (sa2_1.log): carga y guardado funcionan. Hecho: aplica tras el 0025 (26/26 sobre el SDK de nx); sin compilar ni probar en el teléfono |
+| SDK 27 | Estado dinámico extendido (VK_EXT_extended_dynamic_state): cull mode y front face por draw, fuera de la clave del pipeline. Detrás del cvar `vulkan_extended_dynamic_state` (desactivado por defecto; opción en Ajustes) | `android/sdk-patches/0027-*.patch` | Aplica tras el 0026 (27/27 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 
 ### Paso 2 y 3: el módulo de datos
 
@@ -297,4 +298,13 @@ El veredicto de la línea aplica esos mismos criterios, en ese orden, y solo cua
   de 120-144 a 3 por frame, pero el nivel pasó de 27-39 fps a unos 10 fps y los draws por frame de ~400 a ~1500. Con la
   opción en falso el motor descarta esos draws como fallos de binding; con la opción en verdadero se ejecutan. Por eso se
   revirtió el default. Queda como cvar para pruebas A/B en el mismo punto del nivel.
+
+## Estado dinámico extendido (SDK 27)
+
+Activar en Ajustes → "Estado dinámico extendido". Qué esperar al probarlo:
+- El log debe mostrar el arranque sin errores de Vulkan. Un error de validación sobre `CULL_MODE` o `FRONT_FACE` indica
+  que el driver no acepta el estado dinámico; en ese caso desactivar la opción.
+- Comparar fps en el mismo punto del nivel con la opción activada y desactivada.
+- Cuántos pipelines se crean en la partida (`Creating graphics pipeline state`) debe bajar, porque cull y front face ya no
+  forman parte de la clave del pipeline.
 
