@@ -19,6 +19,7 @@ Port de sa2-nx (ReXGlue, SDK con parches de Android) a Android arm64. Lo hace el
 | SDK 25 | ADPF: sesión de Performance Hint (hilo de juego, de pintado y frames a 60 fps), cargada en tiempo de ejecución desde libandroid.so | `android/sdk-patches/0025-*.patch`, `src/ui/sa2_android_perf_hint.h` | Hecho: aplica tras el 0024 (25/25 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 | SDK 26 | Caché del driver: guardado periódico en un hilo propio (cada 10 s tras pipelines nuevos) y motivo de cada carga y cada fallo en el log | `android/sdk-patches/0026-*.patch` | Verificado en el log 2026-12-29 (sa2_1.log): carga y guardado funcionan. Hecho: aplica tras el 0025 (26/26 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 | SDK 27 | Estado dinámico extendido (VK_EXT_extended_dynamic_state): cull mode y front face por draw, fuera de la clave del pipeline. Detrás del cvar `vulkan_extended_dynamic_state` (desactivado por defecto; opción en Ajustes) | `android/sdk-patches/0027-*.patch` | Aplica tras el 0026 (27/27 sobre el SDK de nx); sin compilar ni probar en el teléfono |
+| SDK 28 | Hilos del host fijados a los núcleos de frecuencia máxima alta (Marathon); best effort, sin cvar | `android/sdk-patches/0028-*.patch` | Aplica tras el 0027 (28/28 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 
 ### Paso 2 y 3: el módulo de datos
 
@@ -308,3 +309,4 @@ Activar en Ajustes → "Estado dinámico extendido". Qué esperar al probarlo:
 - Cuántos pipelines se crean en la partida (`Creating graphics pipeline state`) debe bajar, porque cull y front face ya no
   forman parte de la clave del pipeline.
 
+Análisis de los ports de referencia: `android/docs/ANALISIS_REFERENCIAS.md`.
