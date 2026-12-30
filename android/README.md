@@ -290,3 +290,11 @@ Cada 5 segundos, `[perf]` dice el ritmo y el tiempo ocupado de cada parte. Los p
    `invalid texture bindings per frame`) para ver qué lo dispara.
 
 El veredicto de la línea aplica esos mismos criterios, en ese orden, y solo cuando el fps está por debajo de 58.
+
+## Pruebas descartadas
+
+- **`gpu_allow_invalid_fetch_constants=true` por defecto en Android (log 2026-12-29 23:57):** las texturas inválidas bajaron
+  de 120-144 a 3 por frame, pero el nivel pasó de 27-39 fps a unos 10 fps y los draws por frame de ~400 a ~1500. Con la
+  opción en falso el motor descarta esos draws como fallos de binding; con la opción en verdadero se ejecutan. Por eso se
+  revirtió el default. Queda como cvar para pruebas A/B en el mismo punto del nivel.
+
