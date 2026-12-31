@@ -1,0 +1,141 @@
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -265,6 +265,11 @@
+ __attribute__((visibility("default"))) uint64_t sa2_android_ns_draws = 0;
+ __attribute__((visibility("default"))) uint64_t sa2_android_ns_textures = 0;
+ __attribute__((visibility("default"))) uint64_t sa2_android_ns_pipelines = 0;
++// sa2-xbla 0029: pipeline creations, the slowest one of the window (read and reset by the [perf] line), and the
++// vblanks skipped by the catch-up cap of graphics_system.cpp.
++__attribute__((visibility("default"))) uint64_t sa2_android_pipeline_creations = 0;
++__attribute__((visibility("default"))) uint64_t sa2_android_pipeline_worst_ns = 0;
++__attribute__((visibility("default"))) uint64_t sa2_android_vblank_skipped = 0;
+ __attribute__((visibility("default"))) uint64_t sa2_android_ns_present = 0;
+ __attribute__((visibility("default"))) uint64_t sa2_android_ns_cp_idle = 0;
+ __attribute__((visibility("default"))) uint64_t sa2_android_ns_cp_busy = 0;
+@@ -2876,6 +2881,7 @@
+     sa2_last_present = sa2_now;
+     struct Snapshot {
+       uint64_t frames, draws, pipelines, invalid, ns_draws, ns_textures, ns_pipelines, ns_present, ns_cp_idle, ns_cp_busy;
++      uint64_t creations, worst_ns, vblank_skipped;
+     };
+     static Snapshot last{};
+     static auto last_time = std::chrono::steady_clock::now();
+@@ -2886,7 +2892,10 @@
+                          load(&sa2_android_pipelines), load(&sa2_android_invalid_fetches),
+                          load(&sa2_android_ns_draws), load(&sa2_android_ns_textures),
+                          load(&sa2_android_ns_pipelines), load(&sa2_android_ns_present),
+-                         load(&sa2_android_ns_cp_idle), load(&sa2_android_ns_cp_busy)};
++                         load(&sa2_android_ns_cp_idle), load(&sa2_android_ns_cp_busy),
++                         load(&sa2_android_pipeline_creations),
++                         __atomic_exchange_n(&sa2_android_pipeline_worst_ns, uint64_t(0), __ATOMIC_RELAXED),
++                         load(&sa2_android_vblank_skipped)};
+       const double secs = std::chrono::duration<double>(now - last_time).count();
+       const double df = double(cur.frames - last.frames);
+       if (df > 0) {
+@@ -2911,6 +2920,9 @@
+         } else if (cp_idle >= 50.0) {
+           // The command processor is waiting for the game most of the time: the game's code is the limit.
+           bottleneck = "game code (the command processor waits for the game)";
++        } else if (pipe >= 15.0) {
++          // Pipelines created during play (shaders the warm-up did not cover): see the [shader-hitch] lines.
++          bottleneck = "pipeline creation (shaders compiled during play; see [shader-hitch])";
+         } else if (present >= 35.0) {
+           // The painting thread is blocked inside PaintAndPresent (the GPU finishing, or the queue lock shared with the
+           // command processor). The [presenter] breakdown lines say which call. Not the game's code.
+@@ -2923,9 +2935,12 @@
+         REXLOG_INFO("[perf] 5 s: {:.1f} fps ({:.2f} ms per frame). Busy: presenting {:.0f}% (waits for the display), "
+                     "draws {:.0f}%, textures {:.0f}%, pipelines {:.0f}%, game code {:.0f}%. "
+                     "Command processor: executing {:.0f}%, waiting for the game {:.0f}%. "
+-                    "Draws per frame {:.0f}, invalid texture bindings per frame {:.1f}. Bottleneck: {}.",
++                    "Draws per frame {:.0f}, invalid texture bindings per frame {:.1f}. Pipelines created {} (slowest {:.1f} ms), "
++                    "vblanks skipped {}. Bottleneck: {}.",
+                     fps, 1000.0 * secs / df, present, draws, tex, pipe, game, cp_busy, cp_idle,
+-                    double(cur.draws - last.draws) / df, double(cur.invalid - last.invalid) / df, bottleneck);
++                    double(cur.draws - last.draws) / df, double(cur.invalid - last.invalid) / df,
++                    cur.creations - last.creations, double(cur.worst_ns) / 1e6,
++                    cur.vblank_skipped - last.vblank_skipped, bottleneck);
+       }
+       last = cur;
+       last_time = now;
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -91,7 +91,29 @@
+ extern uint64_t sa2_android_ns_textures;
+ extern uint64_t sa2_android_ns_pipelines;
+ extern uint64_t sa2_android_ns_present;
++extern uint64_t sa2_android_pipeline_creations;
++extern uint64_t sa2_android_pipeline_worst_ns;
+ }
++// sa2-xbla 0029: counts one pipeline creation, keeps the slowest of the window, and logs a [shader-hitch] line when a
++// creation takes 8 ms or more (the frame it lands in stutters). The priority says which kind of pipeline it was.
++struct Sa2AndroidPipelineStat {
++  uint8_t priority;
++  std::chrono::steady_clock::time_point start;
++  explicit Sa2AndroidPipelineStat(uint8_t p) : priority(p), start(std::chrono::steady_clock::now()) {}
++  ~Sa2AndroidPipelineStat() {
++    const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                     std::chrono::steady_clock::now() - start).count());
++    __atomic_fetch_add(&sa2_android_pipeline_creations, uint64_t(1), __ATOMIC_RELAXED);
++    uint64_t worst = __atomic_load_n(&sa2_android_pipeline_worst_ns, __ATOMIC_RELAXED);
++    while (ns > worst && !__atomic_compare_exchange_n(&sa2_android_pipeline_worst_ns, &worst, ns, false,
++                                                       __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
++    }
++    if (ns >= 8000000) {
++      REXGPU_INFO("[shader-hitch] pipeline creation took {:.1f} ms (priority {})", double(ns) / 1e6, int(priority));
++    }
++  }
++};
++
+ // Adds the time its scope took to *sink (nanoseconds). Atomic: the command processor and the game thread both use it.
+ struct Sa2AndroidTimer {
+   uint64_t* sink;
+@@ -3310,6 +3332,9 @@
+       return true;
+     }
+   }
++#if defined(__ANDROID__)
++  Sa2AndroidPipelineStat sa2_pipeline_stat(creation_arguments.priority);
++#endif
+ 
+   // This function preferably should validate the description to prevent
+   // unsupported behavior that may be dangerous/crashing because pipelines can
+--- a/src/graphics/graphics_system.cpp
++++ b/src/graphics/graphics_system.cpp
+@@ -32,6 +32,11 @@
+ #include <rex/ui/window.h>
+ #include <rex/ui/windowed_app_context.h>
+ 
++#if defined(__ANDROID__)
++// sa2-xbla 0029: vblanks skipped by the catch-up cap (defined by the Vulkan presenter).
++extern "C" uint64_t sa2_android_vblank_skipped;
++#endif
++
+ REXCVAR_DEFINE_STRING(swap_post_effect, "none", "GPU", "Swap post effect: none, fxaa, fxaa_extreme")
+     .allowed({"none", "fxaa", "fxaa_extreme"})
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+@@ -200,10 +205,25 @@
+           uint64_t current_time = chrono::Clock::QueryGuestTickCount();
+           uint64_t interval_ticks =
+               REXCVAR_GET(vsync) ? vsync_interval_ticks : no_vsync_interval_ticks;
++#if defined(__ANDROID__)
++          // sa2-xbla 0029: at most 4 blanks per pass, as the upstream ReXGlue (vblank_pacing.h, kMaxVblankCatchUp);
++          // the rest are skipped, so a stall does not turn into a burst of game frames.
++          uint32_t delivered_this_pass = 0;
++          while (current_time - last_frame_time >= interval_ticks) {
++            if (delivered_this_pass < 4) {
++              MarkVblank();
++              ++delivered_this_pass;
++            } else {
++              __atomic_fetch_add(&sa2_android_vblank_skipped, uint64_t(1), __ATOMIC_RELAXED);
++            }
++            last_frame_time += interval_ticks;
++          }
++#else
+           while (current_time - last_frame_time >= interval_ticks) {
+             MarkVblank();
+             last_frame_time += interval_ticks;
+           }
++#endif
+           rex::thread::Sleep(std::chrono::milliseconds(1));
+         }
+         return 0;
