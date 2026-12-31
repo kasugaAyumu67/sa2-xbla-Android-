@@ -20,6 +20,7 @@ Port de sa2-nx (ReXGlue, SDK con parches de Android) a Android arm64. Lo hace el
 | SDK 26 | Caché del driver: guardado periódico en un hilo propio (cada 10 s tras pipelines nuevos) y motivo de cada carga y cada fallo en el log | `android/sdk-patches/0026-*.patch` | Verificado en el log 2026-12-29 (sa2_1.log): carga y guardado funcionan. Hecho: aplica tras el 0025 (26/26 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 | SDK 27 | Estado dinámico extendido (VK_EXT_extended_dynamic_state): cull mode y front face por draw, fuera de la clave del pipeline. Detrás del cvar `vulkan_extended_dynamic_state` (desactivado por defecto; opción en Ajustes) | `android/sdk-patches/0027-*.patch` | Aplica tras el 0026 (27/27 sobre el SDK de nx); sin compilar ni probar en el teléfono |
 | SDK 28 | Hilos del host fijados a los núcleos grandes, con la regla de Marathon: `cpu_capacity` (o frecuencia máxima), fijación solo si hay núcleos lentos y quedan al menos 3 rápidos | `android/sdk-patches/0028-*.patch`; prueba en `android/tests/affinity_mask_test.cpp` | Aplica tras el 0027 (28/28 sobre el SDK de nx); compilada en el host, sin probar en el teléfono |
+| SDK 29 | Métricas en el log: `[shader-hitch]` por cada creación de pipeline de 8 ms o más; `[perf]` con pipelines creados, el más lento de la ventana y vblanks saltados; límite de 4 vblanks por pasada (como ReXGlue upstream) | `android/sdk-patches/0029-*.patch`; prueba en `android/tests/sa2_0029_metrics_test.cpp` | Aplica tras el 0028 (29/29 sobre el SDK de nx); compilado solo en el host, sin probar en el teléfono |
 
 ### Paso 2 y 3: el módulo de datos
 
@@ -310,3 +311,17 @@ Activar en Ajustes → "Estado dinámico extendido". Qué esperar al probarlo:
   forman parte de la clave del pipeline.
 
 Análisis de los ports de referencia: `android/docs/ANALISIS_REFERENCIAS.md`.
+
+## Cómo leer el log de rendimiento (SDK 29)
+
+- `[perf] 5 s: X fps ... Bottleneck: ...`: una línea cada 5 s. Campos nuevos: `Pipelines created N (slowest X ms)`
+  (pipelines creados en la ventana y el más lento) y `vblanks skipped N` (vblanks descartados por el límite de 4).
+- `Bottleneck: pipeline creation (shaders compiled during play...)`: el cuello de botella es crear shaders en la partida.
+  Aparece cuando los pipelines consumen 15 % o más del tiempo de la ventana.
+- `[shader-hitch] pipeline creation took X ms (priority P)`: una creación de 8 ms o más. Cada línea es un tirón probable.
+  Prioridad 3 = render target visible 0, 2 = otro RT visible, 1 = solo profundidad, 0 = RT sin usar.
+- `vblanks skipped` alto con fps estables: el juego se atrasó y se descartaron frames de catch-up, no es un problema.
+- `vblanks skipped` alto con fps bajos: el juego tarda más de un intervalo por frame; el cuello de botella es el juego.
+
+Pendiente: pre-rotación del swapchain (requiere pasada de remapeo; ver `docs/ANALISIS_REFERENCIAS.md`).
+

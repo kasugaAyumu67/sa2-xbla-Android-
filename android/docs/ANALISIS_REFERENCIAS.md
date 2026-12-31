@@ -71,6 +71,13 @@ depurar pase a pase. Carbon tardó semanas. Queda como trabajo de fondo.
 - Fences (Unleashed, reintentos por VK_TIMEOUT): nuestro SDK espera con UINT64_MAX (`vulkan_submission_tracker.cpp:122`, `vulkan_presenter.cpp:2132`), no hay timeout que reintentar. No aplica.
 - Afinidad (Marathon): 0028 reescrito con su regla exacta (cpu_capacity, umbral de 50 %, mínimo 3 núcleos rápidos).
 
+## Estado del plan aprobado
+
+- Métricas de cuellos de botella y shaders en el log: hecho (SDK 29).
+- Límite de vblanks como ReXGlue upstream: hecho (SDK 29).
+- Pre-rotación con pasada de remapeo: pendiente. `glslangValidator` y `spirv-tools` ya están instalados en el contenedor.
+- Revisión de FPCR en el codegen: parcial. nx tiene herramientas de análisis de modo de flush (`tools/flush_mode_flow.py`, `tools/fp_sign_ops.py`); no se confirmó el patrón de Marathon.
+
 ## Siguientes pasos por impacto
 
 1. Medir el parche 0028 con el mismo tramo del nivel: tiempo de CPU del hilo de juego y fps.
