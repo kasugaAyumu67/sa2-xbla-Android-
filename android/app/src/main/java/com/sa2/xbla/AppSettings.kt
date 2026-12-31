@@ -12,6 +12,11 @@ object AppSettings {
     private const val HIDE_TOUCH_WITH_GAMEPAD = "hide_touch_with_gamepad"
     private const val VSYNC = "vsync"
     private const val SHOW_FPS = "show_fps"
+    private const val PRESENT_OWN_THREAD = "present_own_thread"
+    private const val DYNAMIC_RENDERING = "dynamic_rendering"
+    private const val ALLOW_INVALID_FETCH = "allow_invalid_fetch"
+    private const val EXTENDED_DYNAMIC_STATE = "extended_dynamic_state"
+    private const val OCCLUSION_QUERIES = "occlusion_queries"
     private const val LAST_FPS_AVG = "last_fps_avg"
     private const val LAST_FPS_WORST = "last_fps_worst"
     private const val LAST_FRAMES = "last_frames"
@@ -35,6 +40,42 @@ object AppSettings {
 
     fun setVsync(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(VSYNC, on).apply()
+    }
+
+    /** The SDK's own presentation thread (present_own_thread; off by default in the SDK). Read at start-up. */
+    fun presentOwnThread(context: Context): Boolean = prefs(context).getBoolean(PRESENT_OWN_THREAD, false)
+
+    fun setPresentOwnThread(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(PRESENT_OWN_THREAD, on).apply()
+    }
+
+    /** Vulkan dynamic rendering (vulkan_dynamic_rendering; on by default in the SDK). Read at start-up. */
+    fun dynamicRendering(context: Context): Boolean = prefs(context).getBoolean(DYNAMIC_RENDERING, true)
+
+    fun setDynamicRendering(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(DYNAMIC_RENDERING, on).apply()
+    }
+
+    /** Empty texture fetch constants read as empty textures instead of failed bindings (off by default; a test:
+     *  it cut the texture counter but made the draws run, see android/README.md). Read at start-up. */
+    fun allowInvalidFetch(context: Context): Boolean = prefs(context).getBoolean(ALLOW_INVALID_FETCH, false)
+
+    fun setAllowInvalidFetch(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(ALLOW_INVALID_FETCH, on).apply()
+    }
+
+    /** Occlusion queries (occlusion_query_enable; on by default in the SDK). Off is a test on Mali: NFSMW turns them off there. */
+    fun occlusionQueries(context: Context): Boolean = prefs(context).getBoolean(OCCLUSION_QUERIES, true)
+
+    fun setOcclusionQueries(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(OCCLUSION_QUERIES, on).apply()
+    }
+
+    /** VK_EXT_extended_dynamic_state: cull mode and front face per draw, fewer pipelines (off by default). Read at start-up. */
+    fun extendedDynamicState(context: Context): Boolean = prefs(context).getBoolean(EXTENDED_DYNAMIC_STATE, false)
+
+    fun setExtendedDynamicState(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(EXTENDED_DYNAMIC_STATE, on).apply()
     }
 
     /** The frame-rate counter on screen during the game (off by default). */
